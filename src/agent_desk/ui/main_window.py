@@ -45,6 +45,7 @@ from .dialogs import (
 )
 from .theme import PALETTE, badge_style, mono_font
 from .widgets import Badge, Dot, EmptyState, FunctionWorker, LogoMark, MessageBubble, SectionLabel, clear_layout
+from .views import ArtifactsView, ChangesView, ComposerEdit, ConversationView, InspectorView, TimelineView
 
 
 EXTRA_QSS = f"""
@@ -96,17 +97,6 @@ class RunWorker(QThread):
         self.done.emit(result or {})
 
 
-class ComposerEdit(QPlainTextEdit):
-    """Enter sends, Shift+Enter inserts a newline."""
-
-    submitted = Signal()
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
-            event.accept()
-            self.submitted.emit()
-            return
-        super().keyPressEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -291,226 +281,60 @@ class MainWindow(QMainWindow):
         return center
 
     def _build_conversation_tab(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        self.chat_scroll = QScrollArea()
-        self.chat_scroll.setWidgetResizable(True)
-        self.chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.chat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.chat_scroll.setObjectName("chatScroll")
-        self.msg_host = QWidget()
-        self.msg_layout = QVBoxLayout(self.msg_host)
-        self.msg_layout.setContentsMargins(26, 22, 26, 18)
-        self.msg_layout.setSpacing(12)
-        self.empty_state = EmptyState(self.msg_host)
-        self.empty_state.suggestion.connect(self._send_suggestion)
-        self.empty_state.setup_requested.connect(self._open_setup)
-        self.msg_layout.addWidget(self.empty_state, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        self.msg_layout.addStretch(1)
-        self.chat_scroll.setWidget(self.msg_host)
-        lay.addWidget(self.chat_scroll, 1)
-        # composer
-        wrap = QWidget()
-        wl = QVBoxLayout(wrap)
-        wl.setContentsMargins(20, 8, 20, 12)
-        wl.setSpacing(6)
-        self.pending_banner = QLabel("")
-        self.pending_banner.setObjectName("pendingApprovalBanner")
-        self.pending_banner.setWordWrap(True)
-        self.pending_banner.setVisible(False)
-        wl.addWidget(self.pending_banner)
-        self.composer_frame = QFrame()
-        self.composer_frame.setObjectName("composerFrame")
-        cl = QVBoxLayout(self.composer_frame)
-        cl.setContentsMargins(14, 10, 12, 10)
-        cl.setSpacing(6)
-        self.composer = ComposerEdit()
-        self.composer.setObjectName("composer")
-        self.composer.setPlaceholderText("Message Hermes in Personal…")
-        self.composer.setFixedHeight(64)
-        self.composer.setTabChangesFocus(True)
-        self.composer.submitted.connect(self._send_current)
+        self.conversation_view = ConversationView(
+            self._send_current, self._stop_run, self._send_suggestion, self._open_setup
+        )
+        self.chat_scroll = self.conversation_view.chat_scroll
+        self.msg_host = self.conversation_view.msg_host
+        self.msg_layout = self.conversation_view.msg_layout
+        self.empty_state = self.conversation_view.empty_state
+        self.pending_banner = self.conversation_view.pending_banner
+        self.composer_frame = self.conversation_view.composer_frame
+        self.composer = self.conversation_view.composer
+        self.composer_hint = self.conversation_view.composer_hint
+        self.run_status_label = self.conversation_view.run_status_label
+        self.stop_btn = self.conversation_view.stop_btn
+        self.send_btn = self.conversation_view.send_btn
         self.composer.installEventFilter(self)
-        cl.addWidget(self.composer)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.composer_hint = QLabel("Enter to send · Shift+Enter for a new line")
-        self.composer_hint.setObjectName("composerHint")
-        row.addWidget(self.composer_hint, 1)
-        self.run_status_label = QLabel("")
-        self.run_status_label.setObjectName("faint")
-        row.addWidget(self.run_status_label)
-        self.stop_btn = QPushButton("■ Stop run")
-        self.stop_btn.setObjectName("danger")
-        self.stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_btn.clicked.connect(self._stop_run)
-        self.stop_btn.setVisible(False)
-        row.addWidget(self.stop_btn)
-        self.send_btn = QPushButton("Send  ⏎")
-        self.send_btn.setObjectName("primary")
-        self.send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.send_btn.clicked.connect(self._send_current)
-        row.addWidget(self.send_btn)
-        cl.addLayout(row)
-        wl.addWidget(self.composer_frame)
-        hint2 = QLabel("Runs are executed by the real installed Hermes runtime in this workspace's own profile home. Every tool call in Coding Build asks for your approval first.")
-        hint2.setObjectName("composerHint")
-        hint2.setWordWrap(True)
-        wl.addWidget(hint2)
-        lay.addWidget(wrap)
-        return page
+        return self.conversation_view
 
     def _build_timeline_tab(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        bar = QFrame()
-        bar.setObjectName("tabToolbar")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(18, 8, 18, 8)
-        self.timeline_hint = QLabel("Timeline events come from real Hermes runs in this workspace.")
-        self.timeline_hint.setObjectName("tabHint")
-        self.timeline_hint.setWordWrap(True)
-        bl.addWidget(self.timeline_hint, 1)
-        refresh = QPushButton("Refresh")
-        refresh.setObjectName("ghost")
-        refresh.clicked.connect(self._refresh_timeline)
-        bl.addWidget(refresh)
-        lay.addWidget(bar)
-        self.timeline_host = QWidget()
-        self.timeline_layout = QVBoxLayout(self.timeline_host)
-        self.timeline_layout.setContentsMargins(22, 16, 22, 18)
-        self.timeline_layout.setSpacing(8)
-        self.timeline_scroll = _scroll(self.timeline_host)
-        lay.addWidget(self.timeline_scroll, 1)
-        return page
+        self.timeline_view = TimelineView(self._refresh_timeline)
+        self.timeline_hint = self.timeline_view.timeline_hint
+        self.timeline_host = self.timeline_view.timeline_host
+        self.timeline_layout = self.timeline_view.timeline_layout
+        self.timeline_scroll = self.timeline_view.timeline_scroll
+        return self.timeline_view
 
     def _build_changes_tab(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        bar = QFrame()
-        bar.setObjectName("tabToolbar")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(18, 8, 18, 8)
-        self.changes_hint = QLabel("Diffs proposed and applied through Tim's MCP Bridge. Undo is available in Build mode.")
-        self.changes_hint.setObjectName("tabHint")
-        self.changes_hint.setWordWrap(True)
-        bl.addWidget(self.changes_hint, 1)
-        refresh = QPushButton("Refresh")
-        refresh.setObjectName("ghost")
-        refresh.clicked.connect(self._refresh_changes)
-        bl.addWidget(refresh)
-        lay.addWidget(bar)
-        self.changes_host = QWidget()
-        self.changes_layout = QVBoxLayout(self.changes_host)
-        self.changes_layout.setContentsMargins(22, 16, 22, 18)
-        self.changes_layout.setSpacing(12)
-        lay.addWidget(_scroll(self.changes_host), 1)
-        return page
+        self.changes_view = ChangesView(self._refresh_changes)
+        self.changes_hint = self.changes_view.changes_hint
+        self.changes_host = self.changes_view.changes_host
+        self.changes_layout = self.changes_view.changes_layout
+        return self.changes_view
 
     def _build_artifacts_tab(self) -> QWidget:
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        bar = QFrame()
-        bar.setObjectName("tabToolbar")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(18, 8, 18, 8)
-        self.artifacts_hint = QLabel("Reports, previews, check results, build outputs, and final answers from real runs.")
-        self.artifacts_hint.setObjectName("tabHint")
-        self.artifacts_hint.setWordWrap(True)
-        bl.addWidget(self.artifacts_hint, 1)
-        refresh = QPushButton("Refresh")
-        refresh.setObjectName("ghost")
-        refresh.clicked.connect(self._refresh_artifacts)
-        bl.addWidget(refresh)
-        lay.addWidget(bar)
-        split = QSplitter(Qt.Orientation.Horizontal)
-        left = QWidget()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(14, 12, 8, 12)
-        ll.setSpacing(6)
-        ll.addWidget(SectionLabel("ARTIFACTS"))
-        self.artifacts_list = QListWidget()
-        self.artifacts_list.currentRowChanged.connect(self._select_artifact)
-        ll.addWidget(self.artifacts_list, 1)
-        split.addWidget(left)
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(12, 12, 18, 12)
-        rl.setSpacing(8)
-        head = QHBoxLayout()
-        self.artifact_title = QLabel("Select an artifact")
-        self.artifact_title.setObjectName("h3")
-        self.artifact_title.setWordWrap(True)
-        head.addWidget(self.artifact_title, 1)
-        self.artifact_verified_badge = Badge("", "not checked")
-        self.artifact_verified_badge.setVisible(False)
-        head.addWidget(self.artifact_verified_badge)
-        rl.addLayout(head)
-        self.artifact_meta = QLabel("")
-        self.artifact_meta.setObjectName("faint")
-        self.artifact_meta.setWordWrap(True)
-        self.artifact_meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        rl.addWidget(self.artifact_meta)
-        self.artifact_view = _mono_edit("", object_name="codeMuted")
-        self.artifact_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        rl.addWidget(self.artifact_view, 1)
-        arow = QHBoxLayout()
-        self.artifact_open_btn = QPushButton("Open file in default app")
-        self.artifact_open_btn.setObjectName("ghost")
-        self.artifact_open_btn.clicked.connect(self._open_artifact_file)
-        self.artifact_open_btn.setEnabled(False)
-        arow.addWidget(self.artifact_open_btn)
-        self.artifact_export_btn = QPushButton("Export copy")
-        self.artifact_export_btn.setObjectName("ghost")
-        self.artifact_export_btn.clicked.connect(self._export_artifact)
-        self.artifact_export_btn.setEnabled(False)
-        arow.addWidget(self.artifact_export_btn)
-        arow.addStretch(1)
-        rl.addLayout(arow)
-        split.addWidget(right)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 2)
-        lay.addWidget(split, 1)
-        self._artifacts: list[dict[str, Any]] = []
-        return page
+        self.artifacts_view = ArtifactsView(
+            self._refresh_artifacts, self._select_artifact, self._open_artifact_file, self._export_artifact
+        )
+        self.artifacts_hint = self.artifacts_view.artifacts_hint
+        self.artifacts_list = self.artifacts_view.artifacts_list
+        self.artifact_title = self.artifacts_view.artifact_title
+        self.artifact_verified_badge = self.artifacts_view.artifact_verified_badge
+        self.artifact_meta = self.artifacts_view.artifact_meta
+        self.artifact_view = self.artifacts_view.artifact_view
+        self.artifact_open_btn = self.artifacts_view.artifact_open_btn
+        self.artifact_export_btn = self.artifacts_view.artifact_export_btn
+        self._artifacts = self.artifacts_view._artifacts
+        return self.artifacts_view
 
     def _build_inspector(self) -> QFrame:
-        inspector = QFrame()
-        inspector.setObjectName("inspector")
-        inspector.setFixedWidth(310)
-        lay = QVBoxLayout(inspector)
-        lay.setContentsMargins(14, 14, 14, 12)
-        lay.setSpacing(10)
-        head = QHBoxLayout()
-        head.addWidget(SectionLabel("RUN INSPECTOR"))
-        head.addStretch(1)
-        self.inspector_live = Badge("IDLE", "not checked")
-        head.addWidget(self.inspector_live)
-        lay.addLayout(head)
-        self.inspector_host = QWidget()
-        self.inspector_layout = QVBoxLayout(self.inspector_host)
-        self.inspector_layout.setContentsMargins(0, 0, 4, 0)
-        self.inspector_layout.setSpacing(9)
-        lay.addWidget(_scroll(self.inspector_host), 1)
-        bottom = QHBoxLayout()
-        refresh = QPushButton("Refresh live checks")
-        refresh.setObjectName("link")
-        refresh.clicked.connect(self._startup_checks)
-        bottom.addWidget(refresh)
-        bottom.addStretch(1)
-        self.inspector_foot = QLabel("")
-        self.inspector_foot.setObjectName("railFooter")
-        bottom.addWidget(self.inspector_foot)
-        lay.addLayout(bottom)
-        return inspector
+        self.inspector_view = InspectorView(self._startup_checks)
+        self.inspector_live = self.inspector_view.inspector_live
+        self.inspector_host = self.inspector_view.inspector_host
+        self.inspector_layout = self.inspector_view.inspector_layout
+        self.inspector_foot = self.inspector_view.inspector_foot
+        return self.inspector_view
 
     # ------------------------------------------------------------------ startup
     def _startup(self) -> None:
@@ -779,65 +603,19 @@ class MainWindow(QMainWindow):
     def _render_conversation(self) -> None:
         if self._live_bubble is not None:
             return
-        clear_layout(self.msg_layout)
-        self.empty_state = EmptyState(self.msg_host)
-        self.empty_state.suggestion.connect(self._send_suggestion)
-        self.empty_state.setup_requested.connect(self._open_setup)
         scope = self._scope()
-        self.empty_state.update_state(
-            self.workspace, scope.mode, has_project=bool(scope.project_root),
-            project_name=scope.project_name or "",
-            runtime_live=any(c.ok for c in self._last_checks.get(self.workspace, []) if c.service == "hermes"),
-        )
-        self.msg_layout.addWidget(self.empty_state, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         sid = self.session_by_workspace.get(self.workspace)
-        messages: list[dict[str, Any]] = []
-        if sid:
-            try:
-                self.service.ensure_messages_loaded(sid)
-            except Exception:  # noqa: BLE001
-                pass
-            messages = [m for m in self.service.messages(sid) if m.get("role") in ("user", "assistant")]
-        self.empty_state.setVisible(not messages)
-        if messages:
-            for m in messages:
-                role = m["role"]
-                meta = ""
-                stamp = time.strftime("%H:%M", time.localtime(m.get("created_at") or time.time()))
-                if role == "assistant":
-                    status = str(m.get("status") or "")
-                    bits = []
-                    if status:
-                        bits.append(status)
-                    if m.get("model"):
-                        bits.append(str(m["model"]))
-                    if m.get("partial"):
-                        bits.append("partial")
-                    meta = " · ".join(bits + [stamp])
-                else:
-                    meta = stamp
-                bubble = MessageBubble(role, str(m.get("content") or ""), meta, parent=self.msg_host)
-                self.msg_layout.addWidget(bubble)
-        self.msg_layout.addStretch(1)
+        self.conversation_view.render(
+            self.workspace, scope, sid, self.service, self._last_checks.get(self.workspace, [])
+        )
+        self.empty_state = self.conversation_view.empty_state
         self._loaded_messages_for = sid
-        QTimer.singleShot(0, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
-        bar = self.chat_scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        self.conversation_view.scroll_to_bottom()
 
     def _append_message_bubble(self, role: str, content: str, meta: str = "", *, streaming: bool = False) -> MessageBubble:
-        if self.empty_state.isVisible():
-            self.empty_state.setVisible(False)
-        # Remove the stretch item before adding, then re-add it.
-        count = self.msg_layout.count()
-        if count and self.msg_layout.itemAt(count - 1).spacerItem() is not None:
-            self.msg_layout.takeAt(count - 1)
-        bubble = MessageBubble(role, content, meta, streaming=streaming, parent=self.msg_host)
-        self.msg_layout.addWidget(bubble)
-        self.msg_layout.addStretch(1)
-        QTimer.singleShot(0, self._scroll_to_bottom)
-        return bubble
+        return self.conversation_view.append_message_bubble(role, content, meta, streaming=streaming)
 
     # ------------------------------------------------------------------ sending / run lifecycle
     def _send_suggestion(self, text: str) -> None:
@@ -1037,181 +815,28 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ inspector
     def _inspector_card(self, title: str) -> tuple[QFrame, QVBoxLayout]:
-        card = QFrame()
-        card.setObjectName("inspectorCard")
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(11, 9, 11, 9)
-        cl.setSpacing(5)
-        cl.addWidget(SectionLabel(title))
-        self.inspector_layout.addWidget(card)
-        return card, cl
+        return self.inspector_view.card(title)
 
     @staticmethod
+    @staticmethod
     def _kv(label: str, value: str, *, color: str = "") -> QWidget:
-        row = QWidget()
-        rl = QVBoxLayout(row)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(0)
-        k = QLabel(label.upper())
-        k.setObjectName("inspectorLabel")
-        v = QLabel(value)
-        v.setObjectName("inspectorValue")
-        v.setWordWrap(True)
-        v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        if color:
-            v.setStyleSheet(f"color: {color};")
-        rl.addWidget(k)
-        rl.addWidget(v)
-        return row
+        return InspectorView.kv(label, value, color=color)
 
     def _check_for(self, workspace: str, prefix: str) -> ServiceCheck | None:
-        for c in self._last_checks.get(workspace, []):
-            if c.service == prefix or c.service.startswith(prefix + ":"):
-                return c
-        return None
+        return InspectorView.check_for(self._last_checks.get(workspace, []), prefix)
 
     def _refresh_inspector(self) -> None:
-        if not hasattr(self, "inspector_layout"):
+        if not hasattr(self, "inspector_view"):
             return
-        clear_layout(self.inspector_layout)
         scope = self._scope()
-        if not self.running:
-            self.inspector_live.set_state("ok" if scope.workspace == PERSONAL else {"ask": "installed", "plan": "installed", "build": "pending"}.get(scope.mode, "ok"), "READY" if scope.workspace == PERSONAL else f"{scope.mode.upper()} READY")
-        # scope card
-        _, cl = self._inspector_card("WORKSPACE SCOPE")
-        cl.addWidget(self._kv("Workspace", scope.label + " · " + scope.mode.title()))
-        cl.addWidget(self._kv("Profile home", scope.profile_home))
-        if scope.workspace == CODING:
-            cl.addWidget(self._kv("Approved project", scope.project_root or "None — approve one in Setup"))
-            cl.addWidget(self._kv("Named checks", ", ".join(scope.enabled_checks) if scope.enabled_checks else ("None" if not scope.checks else "None approved")))
-            cl.addWidget(self._kv("Write access", "Enabled in Build" if scope.writes_enabled else "Read-only", color=PALETTE["green"] if scope.writes_enabled else PALETTE["amber"]))
-            cl.addWidget(self._kv("Bridge tools", f"{len(scope.enabled_tools)} enabled" if scope.project_root else "0 — no project"))
-            cl.addWidget(self._kv("Boundary", "This project only. No commit, push, or deploy tools.", color=PALETTE["muted"]))
-        else:
-            cl.addWidget(self._kv("Toolsets", "conversation · todo · memory · skills · schedules"))
-            cl.addWidget(self._kv("Boundary", "No repository, no terminal, no Bridge, no Coding history.", color=PALETTE["muted"]))
-        # latest run card
         sid = self.session_by_workspace.get(self.workspace)
         latest = self.service.store.latest_run(sid) if sid else None
-        _, cl = self._inspector_card("LATEST RUN")
-        if latest:
-            status = str(latest.get("status") or "unknown")
-            row = QHBoxLayout()
-            row.addWidget(Badge(status.upper(), status))
-            row.addStretch(1)
-            lat = latest.get("latency_ms")
-            if lat:
-                l = QLabel(f"{lat / 1000:.1f} s")
-                l.setObjectName("faint")
-                row.addWidget(l)
-            holder = QWidget()
-            holder.setLayout(row)
-            cl.addWidget(holder)
-            cl.addWidget(self._kv("Run id", str(latest.get("id") or "")))
-            cl.addWidget(self._kv("Requested", f"{latest.get('requested_provider') or '—'} · {latest.get('requested_model') or '—'}"))
-            served = latest.get("served_model") or "not reported by Hermes"
-            cl.addWidget(self._kv("Served model", str(served)))
-            cl.addWidget(self._kv("Worker", str(latest.get("worker") or "worker not reported")))
-            if latest.get("error"):
-                cl.addWidget(self._kv("Error", str(latest["error"]), color=PALETTE["red"]))
-        else:
-            hint = QLabel("No run yet in this conversation. Send a message to start a real Hermes run.")
-            hint.setObjectName("muted")
-            hint.setWordWrap(True)
-            cl.addWidget(hint)
-        # pending approvals
-        pending = [a for a in self.service.store.list_approvals(workspace=self.workspace, pending_only=True) if latest is None or a.run_id == latest.get("id")]
-        if pending or self.running:
-            _, cl = self._inspector_card("APPROVALS")
-            if pending:
-                p = QLabel(f"{len(pending)} pending approval(s). Every Bridge call waits for your explicit choice.")
-                p.setWordWrap(True)
-                p.setStyleSheet(f"color: {PALETTE['amber']}; font-size: 11px; font-weight: 600;")
-                cl.addWidget(p)
-                for a in pending:
-                    cl.addWidget(self._kv(a.tool, a.status, color=PALETTE["amber"]))
-            else:
-                h = QLabel("No pending approvals.")
-                h.setObjectName("muted")
-                cl.addWidget(h)
-        # live services
-        _, cl = self._inspector_card("LIVE SERVICES")
-        for ws in (self.workspace,):
-            hermes = self._check_for(ws, "hermes")
-            port = 8650 if ws == PERSONAL else 8651
-            if hermes:
-                row = QHBoxLayout()
-                row.addWidget(Dot(PALETTE["green"] if hermes.ok else PALETTE["red"], 8))
-                t = QLabel(f"Hermes {ws.title()} · :{port}")
-                t.setObjectName("h3")
-                row.addWidget(t, 1)
-                row.addWidget(Badge(hermes.state.upper(), hermes.state if hermes.ok else ("failed" if hermes.state not in ("not checked", "live") else "not checked")))
-                w = QWidget(); w.setLayout(row); cl.addWidget(w)
-            else:
-                row = QHBoxLayout()
-                row.addWidget(Dot(PALETTE["faint"], 8))
-                t = QLabel(f"Hermes {ws.title()} · :{port} — not checked yet")
-                t.setObjectName("muted")
-                t.setWordWrap(True)
-                row.addWidget(t, 1)
-                w = QWidget(); w.setLayout(row); cl.addWidget(w)
-            prov = self._check_for(ws, "provider")
-            pid = self.service.settings.provider(ws)
-            model = self.service.settings.model(ws)
-            row = QHBoxLayout()
-            if prov:
-                row.addWidget(Dot(PALETTE["green"] if prov.ok else (PALETTE["amber"] if prov.state in ("unavailable", "skipped_dependency") else PALETTE["red"]), 8))
-                pl = QLabel(f"{PROVIDER_LABELS.get(pid, pid)} · {model}")
-                pl.setObjectName("h3")
-                pl.setWordWrap(True)
-                row.addWidget(pl, 1)
-                row.addWidget(Badge(prov.state.upper(), prov.state))
-            else:
-                row.addWidget(Dot(PALETTE["faint"], 8))
-                pl = QLabel(f"{PROVIDER_LABELS.get(pid, pid)} · {model} — not checked yet")
-                pl.setObjectName("muted")
-                pl.setWordWrap(True)
-                row.addWidget(pl, 1)
-            w = QWidget(); w.setLayout(row); cl.addWidget(w)
-            if ws == CODING:
-                bridge = self._check_for(CODING, "bridge")
-                row = QHBoxLayout()
-                if bridge:
-                    state = bridge.state
-                    good = bridge.ok
-                    color = PALETTE["green"] if good else (PALETTE["amber"] if state == "skipped_pending_project" else PALETTE["red"])
-                    row.addWidget(Dot(color, 8))
-                    bl = QLabel("Tim's MCP Bridge · approved project only")
-                    bl.setObjectName("h3")
-                    bl.setWordWrap(True)
-                    row.addWidget(bl, 1)
-                    row.addWidget(Badge(state.upper().replace("_", " "), state))
-                else:
-                    row.addWidget(Dot(PALETTE["faint"], 8))
-                    bl = QLabel("Tim's MCP Bridge — not checked yet")
-                    bl.setObjectName("muted")
-                    bl.setWordWrap(True)
-                    row.addWidget(bl, 1)
-                w = QWidget(); w.setLayout(row); cl.addWidget(w)
-            prov_check = self._check_for(ws, "provider")
-            if prov_check and prov_check.detail:
-                d = QLabel(prov_check.detail)
-                d.setObjectName("faint")
-                d.setWordWrap(True)
-                cl.addWidget(d)
-        if scope.workspace == CODING:
-            sweep = QLabel("Ask and Plan: read-only tools + BRIDGE_READ_ONLY=true. Build: every MCP call gated by Hermes approval; Build checks limited to the list above.")
-            sweep.setObjectName("faint")
-            sweep.setWordWrap(True)
-            self.inspector_layout.addWidget(sweep)
-        self.inspector_layout.addStretch(1)
-        # status in header
-        if not self.running:
-            checks = self._last_checks.get(self.workspace, [])
-            if checks:
-                ok = all(c.ok or c.state == "skipped_pending_project" for c in checks)
-                self.inspector_live.set_state("live" if ok else "failed", "LIVE" if ok else "ISSUE")
-                self.inspector_live.setText("LIVE" if ok else "CHECK")
+        pending = [
+            a for a in self.service.store.list_approvals(workspace=self.workspace, pending_only=True)
+            if latest is None or a.run_id == latest.get("id")
+        ]
+        checks = self._last_checks.get(self.workspace, [])
+        self.inspector_view.render(scope, self.workspace, sid, latest, pending, self.running, checks, self.service.settings)
 
     # ------------------------------------------------------------------ tabs refresh
     def _tab_changed(self) -> None:
@@ -1227,122 +852,15 @@ class MainWindow(QMainWindow):
         return self.session_by_workspace.get(self.workspace)
 
     def _refresh_timeline(self) -> None:
-        clear_layout(self.timeline_layout)
         sid = self._current_session()
         events = self.service.store.list_events_for_conversation(sid) if sid else []
-        self.timeline_hint.setText(
-            f"{len(events)} event(s) from real Hermes runs in this {self.workspace.title()} conversation. Events are recorded from the runtime stream, never invented."
-            if sid else "Select or start a conversation to see its real run timeline. No events are fabricated when nothing has run."
-        )
-        if not events:
-            empty = QLabel("Nothing has run in this conversation yet. Start one in the Conversation tab.")
-            empty.setObjectName("muted")
-            empty.setWordWrap(True)
-            self.timeline_layout.addWidget(empty)
-            self.timeline_layout.addStretch(1)
-            return
-        for ev in events[-120:]:
-            kind = str(ev.get("kind") or "runtime_event")
-            accent = "active" if kind in ("submitted", "running", "tool_proposed") else "approval" if kind in ("approval_pending", "approval_decided") else "good" if kind in ("finished", "tool_completed", "change.proposed", "change.applied", "change.reverted", "check.completed") else "bad" if kind in ("failed", "cancelled", "check.failed", "change.apply_failed", "connection_lost", "outcome_unknown") else ""
-            card = QFrame()
-            card.setObjectName("eventCard")
-            card.setProperty("kind", accent)
-            cl = QHBoxLayout(card)
-            cl.setContentsMargins(12, 8, 12, 8)
-            cl.setSpacing(10)
-            stamp = QLabel(time.strftime("%H:%M:%S", time.localtime(ev.get("timestamp") or time.time())))
-            stamp.setObjectName("faint")
-            stamp.setFont(mono_font(8.5))
-            cl.addWidget(stamp, 0, Qt.AlignmentFlag.AlignTop)
-            state = {"approval_pending": "pending", "approval_decided": "approved" if (ev.get("data") or {}).get("choice") != "deny" else "denied", "finished": "verified", "failed": "failed", "cancelled": "cancelled", "check.completed": "verified", "check.failed": "failed", "change.applied": "applied", "change.proposed": "proposed", "change.reverted": "undone", "running": "running", "submitted": "started", "tool_proposed": "pending", "tool_completed": "ok"}.get(kind, "draft")
-            b = Badge(kind.upper().replace("_", " "), state)
-            cl.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
-            col = QVBoxLayout()
-            col.setSpacing(2)
-            summary = QLabel(str(ev.get("summary") or ""))
-            summary.setWordWrap(True)
-            summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            col.addWidget(summary)
-            sub_bits = []
-            if ev.get("tool"):
-                sub_bits.append(f"tool: {ev['tool']}")
-            if ev.get("run_id"):
-                sub_bits.append(f"run: {str(ev['run_id'])[-10:]}")
-            data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
-            if kind == "approval_decided" and data.get("choice"):
-                sub_bits.append(f"choice: {data['choice']}")
-            if data.get("error"):
-                sub_bits.append(f"error: {str(data['error'])[:220]}")
-            if sub_bits:
-                sub = QLabel("  ·  ".join(sub_bits))
-                sub.setObjectName("faint")
-                sub.setWordWrap(True)
-                sub.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                col.addWidget(sub)
-            cl.addLayout(col, 1)
-            self.timeline_layout.addWidget(card)
-        self.timeline_layout.addStretch(1)
+        self.timeline_view.render(events, self.workspace, bool(sid))
 
     def _refresh_changes(self) -> None:
-        clear_layout(self.changes_layout)
         sid = self._current_session()
         changes = self.service.changes(self.workspace, sid) if self.workspace == CODING else []
         scope = self._scope() if self.workspace == CODING else None
-        self.changes_hint.setText(
-            "Diffs proposed and applied through Tim's MCP Bridge. Undo calls ide_patch_undo in Build mode only."
-            if self.workspace == CODING else "Personal workspace has no repository and cannot make code changes. Changes appear only in Coding."
-        )
-        if not changes:
-            empty = QLabel(
-                "No changes yet. In Coding Build mode, Hermes calls ide_patch_preview first; the diff appears here, then ide_patch_apply changes the real file after your approval."
-                if self.workspace == CODING else "Nothing to show here."
-            )
-            empty.setObjectName("muted")
-            empty.setWordWrap(True)
-            self.changes_layout.addWidget(empty)
-            self.changes_layout.addStretch(1)
-            return
-        for ch in changes:
-            status = str(ch.get("status") or "proposed")
-            card = QFrame()
-            card.setObjectName("card")
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(14, 12, 14, 12)
-            cl.setSpacing(8)
-            head = QHBoxLayout()
-            head.addWidget(Badge(status.upper(), status))
-            files = ch.get("files") or []
-            title = QLabel(", ".join(files) if files else f"Patch {str(ch.get('patch_id') or '')[:12]}")
-            title.setObjectName("h3")
-            title.setWordWrap(True)
-            head.addWidget(title, 1)
-            stamp = time.strftime("%b %d, %H:%M", time.localtime(ch.get("created_at") or time.time()))
-            sl = QLabel(stamp)
-            sl.setObjectName("faint")
-            head.addWidget(sl)
-            cl.addLayout(head)
-            meta = QLabel(f"patch_id: {ch.get('patch_id') or '—'}  ·  run: {str(ch.get('run_id') or '')[-10:]}  ·  session: {str(ch.get('session_id') or '')[-10:]}")
-            meta.setObjectName("faint")
-            meta.setWordWrap(True)
-            meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            cl.addWidget(meta)
-            diff = str(ch.get("diff") or "")
-            if diff:
-                view = _mono_edit(diff, object_name="codeMuted")
-                view.setMaximumHeight(230)
-                view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-                cl.addWidget(view)
-            actions = QHBoxLayout()
-            actions.addStretch(1)
-            if status == "applied" and ch.get("patch_id"):
-                undo = QPushButton("Undo patch (Bridge)" if (scope and scope.mode == "build") else "Undo requires Build mode")
-                undo.setObjectName("ghost")
-                undo.setEnabled(bool(scope and scope.mode == "build" and not self.running))
-                undo.clicked.connect(lambda checked=False, cid=ch["id"], c=ch: self._undo_change(cid, c))
-                actions.addWidget(undo)
-            cl.addLayout(actions)
-            self.changes_layout.addWidget(card)
-        self.changes_layout.addStretch(1)
+        self.changes_view.render(changes, self.workspace, scope, self.running, self._undo_change)
 
     def _undo_change(self, change_id: str, change: dict[str, Any]) -> None:
         answer = QMessageBox.question(
@@ -1367,61 +885,12 @@ class MainWindow(QMainWindow):
 
     def _refresh_artifacts(self) -> None:
         sid = self._current_session()
-        self._artifacts = self.service.artifacts(self.workspace, sid)
-        self.artifacts_list.blockSignals(True)
-        self.artifacts_list.clear()
-        for a in self._artifacts:
-            flags = []
-            if a.get("verified"):
-                flags.append("VERIFIED")
-            kind = str(a.get("kind") or "artifact")
-            label = f"{a.get('title') or kind}\n{kind.replace('_', ' ').upper()}" + (f"  ·  {', '.join(flags)}" if flags else "")
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, a.get("id"))
-            self.artifacts_list.addItem(item)
-        self.artifacts_list.blockSignals(False)
-        self.artifacts_hint.setText(
-            f"{len(self._artifacts)} artifact(s) for this {self.workspace.title()} conversation. VERIFIED marks only come from a real successful check."
-            if sid else
-            f"{len(self._artifacts)} recent artifact(s) in {self.workspace.title()}. Open a conversation to see its own artifacts."
-        )
-        if self._artifacts:
-            self.artifacts_list.setCurrentRow(0)
-        else:
-            self.artifact_title.setText("No artifacts yet")
-            self.artifact_meta.setText("Diffs, check results, build outputs, and final answers appear after real runs. Diffs and answers are not marked verified unless a real check passed.")
-            self.artifact_view.setPlainText("")
-            self.artifact_verified_badge.setVisible(False)
-            self.artifact_open_btn.setEnabled(False)
-            self.artifact_export_btn.setEnabled(False)
+        artifacts = self.service.artifacts(self.workspace, sid)
+        self.artifacts_view.render(artifacts, self.workspace, sid)
+        self._artifacts = self.artifacts_view._artifacts
 
     def _select_artifact(self, row: int) -> None:
-        if row < 0 or row >= len(self._artifacts):
-            return
-        a = self._artifacts[row]
-        self.artifact_title.setText(str(a.get("title") or "Artifact"))
-        if a.get("verified"):
-            self.artifact_verified_badge.set_state("verified", "VERIFIED")
-            self.artifact_verified_badge.setVisible(True)
-        else:
-            self.artifact_verified_badge.set_state("not checked", "NOT VERIFIED" if a.get("kind") in ("diff", "final_answer", "report", "build_output") else "UNVERIFIED")
-            self.artifact_verified_badge.setVisible(True)
-        meta_bits = [f"kind: {a.get('kind')}", f"run: {str(a.get('run_id') or '')[-10:]}", time.strftime("%b %d, %H:%M", time.localtime(a.get("created_at") or time.time()))]
-        if a.get("path"):
-            meta_bits.append(f"file: {a['path']}")
-        meta = a.get("meta") if isinstance(a.get("meta"), dict) else {}
-        if meta.get("exit_code") is not None:
-            meta_bits.append(f"exit code: {meta['exit_code']}")
-        if meta.get("operation"):
-            meta_bits.append(f"operation: {meta['operation']}")
-        self.artifact_meta.setText("  ·  ".join(meta_bits))
-        content = str(a.get("content") or "")
-        if not content and a.get("path"):
-            content = f"Build output stored at:\n{a['path']}\n\n(Content is on disk and was produced by the approved check inside Tim's MCP Bridge sandbox.)"
-        self.artifact_view.setPlainText(content or "(empty artifact)")
-        path = str(a.get("path") or "")
-        self.artifact_open_btn.setEnabled(bool(path and Path(path).exists()))
-        self.artifact_export_btn.setEnabled(True)
+        self.artifacts_view.select(row)
 
     def _open_artifact_file(self) -> None:
         row = self.artifacts_list.currentRow()
