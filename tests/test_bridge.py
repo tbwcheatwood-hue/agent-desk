@@ -20,7 +20,7 @@ from agent_desk.bridge import (
 )
 
 FAKE_SERVER = textwrap.dedent(
-    '''\
+    """\
     #!/usr/bin/env python3
     import json
     import os
@@ -82,7 +82,7 @@ FAKE_SERVER = textwrap.dedent(
         else:
             res = {}
         print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}), flush=True)
-    '''
+    """
 )
 
 
@@ -257,7 +257,12 @@ def test_probe_bridge_build_mode_skips_readonly_write_probe(monkeypatch, tmp_pat
     (project / "README.md").write_text("hello", encoding="utf-8")
     calls: list = []
     tools = _tools([*EXPECTED_READ_TOOLS, "build_run"])
-    handler = lambda name, args: {"ok": True} if name in ("bridge_health", "ide_read_file") else (_ for _ in ()).throw(AssertionError(name))
+
+    def handler(name, args):
+        if name in ("bridge_health", "ide_read_file"):
+            return {"ok": True}
+        raise AssertionError(name)
+
     monkeypatch.setattr(bridge_mod, "MCPStdioClient", _fake_mcp_factory(tools, handler, calls))
     result = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=False, allowed_operations=["test"])
     assert result.ok is True and "read-only=false" in result.detail and "not tested" in result.detail
@@ -292,7 +297,9 @@ def test_probe_bridge_incompatible_schema(monkeypatch, tmp_path):
     assert result.ok is False and result.state == "incompatible_schema"
     assert "Missing expected tools" in result.detail and "ide_read_file" in result.detail
 
-    monkeypatch.setattr(bridge_mod, "MCPStdioClient", _fake_mcp_factory(_tools(EXPECTED_READ_TOOLS, schema=False), lambda n, a: {"ok": True}, calls))
+    monkeypatch.setattr(
+        bridge_mod, "MCPStdioClient", _fake_mcp_factory(_tools(EXPECTED_READ_TOOLS, schema=False), lambda n, a: {"ok": True}, calls)
+    )
     result2 = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=True)
     assert result2.ok is False and result2.state == "incompatible_schema" and "Tools without inputSchema" in result2.detail
 
@@ -309,14 +316,18 @@ def test_probe_bridge_health_and_read_denials(monkeypatch, tmp_path):
     calls: list = []
     tools = _tools(EXPECTED_READ_TOOLS)
     monkeypatch.setattr(
-        bridge_mod, "MCPStdioClient",
-        _fake_mcp_factory(tools, lambda n, a: {"ok": False, "error": {"code": "KILL_SWITCH"}} if n == "bridge_health" else {"ok": True}, calls),
+        bridge_mod,
+        "MCPStdioClient",
+        _fake_mcp_factory(
+            tools, lambda n, a: {"ok": False, "error": {"code": "KILL_SWITCH"}} if n == "bridge_health" else {"ok": True}, calls
+        ),
     )
     killed = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=True)
     assert killed.ok is False and killed.state == "denied" and "KILL_SWITCH" in killed.detail
 
     monkeypatch.setattr(
-        bridge_mod, "MCPStdioClient",
+        bridge_mod,
+        "MCPStdioClient",
         _fake_mcp_factory(tools, lambda n, a: {"ok": False, "error": {"code": "WEIRD"}} if n == "bridge_health" else {"ok": True}, calls),
     )
     failed = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=True)
@@ -355,11 +366,17 @@ def test_probe_bridge_missing_workspace_unreadable_and_exceptions(monkeypatch, t
 
     project = tmp_path / "project"
     project.mkdir()
-    monkeypatch.setattr(bridge_mod, "MCPStdioClient", _fake_mcp_factory(tools, lambda n, a: {"ok": True}, calls, enter_error=BridgeError("handshake exploded")))
+    monkeypatch.setattr(
+        bridge_mod,
+        "MCPStdioClient",
+        _fake_mcp_factory(tools, lambda n, a: {"ok": True}, calls, enter_error=BridgeError("handshake exploded")),
+    )
     exploded = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=True)
     assert exploded.ok is False and exploded.state == "failed" and "handshake exploded" in exploded.detail
 
-    monkeypatch.setattr(bridge_mod, "MCPStdioClient", _fake_mcp_factory(tools, lambda n, a: {"ok": True}, calls, enter_error=RuntimeError("weird")))
+    monkeypatch.setattr(
+        bridge_mod, "MCPStdioClient", _fake_mcp_factory(tools, lambda n, a: {"ok": True}, calls, enter_error=RuntimeError("weird"))
+    )
     weird = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=True)
     assert weird.ok is False and weird.state == "failed" and "RuntimeError: weird" in weird.detail
 

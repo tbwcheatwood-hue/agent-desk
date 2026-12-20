@@ -1,4 +1,5 @@
 """Hermes run orchestration, approvals, settlement, and cancellation."""
+
 from __future__ import annotations
 
 import time
@@ -8,9 +9,10 @@ from typing import Any, Callable
 from ..contracts import PERSONAL, ApprovalRequest, RunEvent, WorkspaceScope
 from ..hermes import HermesClient, HermesError, HermesStreamLost, normalize_hermes_event
 from .common import TERMINAL_RUN_STATUSES, _short, _strip_mcp_prefix
+from .context import ServiceContext
 
 
-class RunMixin:
+class RunMixin(ServiceContext):
     def _instructions(self, scope: WorkspaceScope) -> str:
         lines = [
             "You are the agent inside Agent Desk, a desktop app that runs you through the Hermes runtime.",
@@ -29,9 +31,11 @@ class RunMixin:
             mode = scope.mode
             lines += ["", f"Workspace: CODING. Mode: {mode.upper()}."]
             if not scope.project_root:
-                lines += ["No project is approved yet. Read-only tools are unavailable until the user approves a project folder in Agent Desk."]
+                lines += [
+                    "No project is approved yet. Read-only tools are unavailable until the user approves a project folder in Agent Desk."
+                ]
             else:
-                lines += [f"Approved project root: {scope.project_root}", "Write scope is this project only (Bridge project path \".\")."]
+                lines += [f"Approved project root: {scope.project_root}", 'Write scope is this project only (Bridge project path ".").']
             if mode == "ask":
                 lines += [
                     "ASK MODE is read-only. You may inspect files, search, read diagnostics, git status and diff, and read output.",
@@ -50,7 +54,7 @@ class RunMixin:
                     "Follow this workflow:",
                     "1. Inspect the relevant files first. Use ide_git_diff or ide_git_status when useful.",
                     "2. For any edit, call ide_patch_preview first with the exact file changes, review the returned diff for scope and correctness, then call ide_patch_apply with the returned patch_id and approve=true. Each call needs the user's approval, so if a call is denied, stop that action and report it. Never try to bypass scope or approvals, and never use any write tool outside the approved project.",
-                    "3. After applying a patch, run only the approved named checks with build_run using project \".\" and one approved operation at a time. The build runner approves its own execution inside its sandbox after the tool call is approved. Do not run commands directly or install packages.",
+                    '3. After applying a patch, run only the approved named checks with build_run using project "." and one approved operation at a time. The build runner approves its own execution inside its sandbox after the tool call is approved. Do not run commands directly or install packages.',
                     "4. If a check fails, read the diagnostics, patch the cause (do not weaken tests or checks), and rerun the check.",
                     "5. Do not git commit, push, tag, deploy, publish, or modify files outside the project. Do not touch CI/CD or credentials.",
                     "6. Final answer must state: what changed and which files, each check run with its outcome and exit code, which artifacts were produced or read back, and anything you could not verify.",
@@ -64,14 +68,19 @@ class RunMixin:
         if mem:
             text += "\n\nApproved memory for this workspace (use only if relevant):\n" + mem
         skills = self.store.list_skills()
-        active = [s for s in skills if s.status in ("installed", "verified") and (scope.workspace == PERSONAL or s.permission_scope in ("workspace-only", "project-only", "read-only"))]
+        active = [
+            s
+            for s in skills
+            if s.status in ("installed", "verified")
+            and (scope.workspace == PERSONAL or s.permission_scope in ("workspace-only", "project-only", "read-only"))
+        ]
         if active:
             text += "\n\nInstalled Agent Desk skills (follow when relevant):\n"
             for s in active:
                 text += f"\n### {s.name} (v{s.version}, scope {s.permission_scope})\n{s.instructions.strip()}\n"
         text += (
             "\n\nOptional: if you learn a durable preference or fact worth remembering, include a single line "
-            "<memory-proposal shared=\"false\">the fact</memory-proposal> in your final answer. Agent Desk stores it only after the user approves it."
+            '<memory-proposal shared="false">the fact</memory-proposal> in your final answer. Agent Desk stores it only after the user approves it.'
         )
         return text
 
@@ -80,7 +89,11 @@ class RunMixin:
         return _strip_mcp_prefix(name)
 
     def start_run(
-        self, workspace: str, session_id: str, text: str, *,
+        self,
+        workspace: str,
+        session_id: str,
+        text: str,
+        *,
         on_event: Callable[[RunEvent], None] | None = None,
         on_delta: Callable[[str], None] | None = None,
         approval_precheck: Callable[[ApprovalRequest], None] | None = None,
@@ -110,13 +123,19 @@ class RunMixin:
             local_id = f"local-{uuid.uuid4().hex[:12]}"
             self.store.create_run(local_id, session_id, workspace, "failed", model, provider_id, scope.mode, scope.project_root)
             ev = RunEvent(
-                run_id=local_id, session_id=session_id, workspace=workspace, kind="failed",
-                summary="Hermes runtime is not ready.", data={"error": ready.detail},
+                run_id=local_id,
+                session_id=session_id,
+                workspace=workspace,
+                kind="failed",
+                summary="Hermes runtime is not ready.",
+                data={"error": ready.detail},
             )
             emit(ev)
             self.store.update_run(local_id, ended_at=time.time(), error=ready.detail, outcome_known=1)
             self.store.add_message(session_id, "user", text, local_id, {"provider": provider_id, "model": model, "mode": scope.mode})
-            self.store.add_message(session_id, "assistant", f"Agent Desk could not start the run. {ready.detail}", local_id, {"error": True})
+            self.store.add_message(
+                session_id, "assistant", f"Agent Desk could not start the run. {ready.detail}", local_id, {"error": True}
+            )
             return self.store.get_run(local_id) or {}
 
         client = self.client(workspace)
@@ -139,14 +158,25 @@ class RunMixin:
         instructions = self._run_instructions(scope)
         idem_key = uuid.uuid4().hex
         try:
-            submitted = client.submit_run(input_text=text, session_id=session_id, model=model, provider=provider_id, instructions=instructions, idempotency_key=idem_key)
+            submitted = client.submit_run(
+                input_text=text,
+                session_id=session_id,
+                model=model,
+                provider=provider_id,
+                instructions=instructions,
+                idempotency_key=idem_key,
+            )
         except HermesError as exc:
             local_id = f"local-{uuid.uuid4().hex[:12]}"
             self.store.create_run(local_id, session_id, workspace, "failed", model, provider_id, scope.mode, scope.project_root)
             self.store.add_message(session_id, "user", text, local_id, {"provider": provider_id, "model": model, "mode": scope.mode})
             ev = RunEvent(
-                run_id=local_id, session_id=session_id, workspace=workspace, kind="failed",
-                summary=f"Hermes rejected the run: {exc}", data={"error": str(exc)},
+                run_id=local_id,
+                session_id=session_id,
+                workspace=workspace,
+                kind="failed",
+                summary=f"Hermes rejected the run: {exc}",
+                data={"error": str(exc)},
             )
             emit(ev)
             self.store.update_run(local_id, ended_at=time.time(), error=str(exc), outcome_known=1)
@@ -159,8 +189,12 @@ class RunMixin:
         self.store.create_run(run_id, session_id, workspace, "running", model, provider_id, scope.mode, scope.project_root)
         self.store.add_message(session_id, "user", text, run_id, {"provider": provider_id, "model": model, "mode": scope.mode})
         accepted = RunEvent(
-            run_id=run_id, session_id=session_id, workspace=workspace, kind="running",
-            summary=f"Run accepted by Hermes (id {run_id}).", data={"requested": {"provider": provider_id, "model": model}, "submitted": submitted},
+            run_id=run_id,
+            session_id=session_id,
+            workspace=workspace,
+            kind="running",
+            summary=f"Run accepted by Hermes (id {run_id}).",
+            data={"requested": {"provider": provider_id, "model": model}, "submitted": submitted},
         )
         emit(accepted)
 
@@ -189,17 +223,30 @@ class RunMixin:
                     choices = [str(c) for c in (data.get("choices") or ["once", "deny"])]
                     if existing is None:
                         req = ApprovalRequest(
-                            id=approval_id, run_id=run_id, session_id=session_id, workspace=workspace,
-                            request_id=request_id, tool=ev.tool, action=str(data.get("command") or ""),
-                            preview=str(data.get("command") or ""), description=str(data.get("description") or ev.summary),
-                            choices=choices, execution_generation=data.get("execution_generation"),
-                            status="pending", created_at=time.time(),
+                            id=approval_id,
+                            run_id=run_id,
+                            session_id=session_id,
+                            workspace=workspace,
+                            request_id=request_id,
+                            tool=ev.tool,
+                            action=str(data.get("command") or ""),
+                            preview=str(data.get("command") or ""),
+                            description=str(data.get("description") or ev.summary),
+                            choices=choices,
+                            execution_generation=data.get("execution_generation"),
+                            status="pending",
+                            created_at=time.time(),
                         )
                         self.store.create_approval(req)
                         pending_approvals.add(approval_id)
                         if approval_precheck is not None:
                             approval_precheck(req)
-                    ev.data = {**data, "approval_id": approval_id, "local_status": "pending" if self.store.get_approval(approval_id) and self.store.get_approval(approval_id).status == "pending" else "decided"}
+                    current_approval = self.store.get_approval(approval_id)
+                    ev.data = {
+                        **data,
+                        "approval_id": approval_id,
+                        "local_status": "pending" if current_approval is not None and current_approval.status == "pending" else "decided",
+                    }
                 emit(ev)
                 if ev.kind in ("finished", "failed", "cancelled"):
                     terminal = raw
@@ -222,8 +269,16 @@ class RunMixin:
                 "cancelled": "Run cancelled.",
             }.get(status, final_state["error"] or "Connection lost before Hermes reported a final status.")
             extra = RunEvent(
-                run_id=run_id, session_id=session_id, workspace=workspace, kind=synthetic_kind,
-                summary=summary, data={"source": "poll" if status in TERMINAL_RUN_STATUSES else "connection_lost", "error": final_state["error"], "output": output},
+                run_id=run_id,
+                session_id=session_id,
+                workspace=workspace,
+                kind=synthetic_kind,
+                summary=summary,
+                data={
+                    "source": "poll" if status in TERMINAL_RUN_STATUSES else "connection_lost",
+                    "error": final_state["error"],
+                    "output": output,
+                },
             )
             emit(extra)
 
@@ -232,17 +287,32 @@ class RunMixin:
         worker = final_state.get("worker") or "worker not reported"
         served = final_state.get("served_model") or ""
         self.store.update_run(
-            run_id, status=status, served_model=served, worker=worker, latency_ms=latency_ms, ended_at=ended,
-            error=final_state["error"], outcome_known=1 if status in TERMINAL_RUN_STATUSES else 0, output=output,
+            run_id,
+            status=status,
+            served_model=served,
+            worker=worker,
+            latency_ms=latency_ms,
+            ended_at=ended,
+            error=final_state["error"],
+            outcome_known=1 if status in TERMINAL_RUN_STATUSES else 0,
+            output=output,
         )
 
         if output:
             partial = status not in ("completed",)
-            self.store.add_message(session_id, "assistant", output, run_id, {"partial": partial, "status": status, "served_model": served, "worker": worker})
+            self.store.add_message(
+                session_id, "assistant", output, run_id, {"partial": partial, "status": status, "served_model": served, "worker": worker}
+            )
         elif status == "completed":
             self.store.add_message(session_id, "assistant", "Hermes completed the run but returned no final text.", run_id, {"empty": True})
         elif status in ("failed", "unknown"):
-            self.store.add_message(session_id, "assistant", f"The run did not complete: {final_state['error'] or 'Hermes reported no final status.'}", run_id, {"error": True})
+            self.store.add_message(
+                session_id,
+                "assistant",
+                f"The run did not complete: {final_state['error'] or 'Hermes reported no final status.'}",
+                run_id,
+                {"error": True},
+            )
         elif status == "cancelled":
             self.store.add_message(session_id, "assistant", "The run was cancelled.", run_id, {"cancelled": True})
 
@@ -250,29 +320,50 @@ class RunMixin:
             self._post_process_run(scope, session_id, run_id, pre_count, output, status)
             self._extract_memory_proposals(workspace, session_id, run_id, output)
         except Exception as exc:  # noqa: BLE001
-            self.store.add_event(RunEvent(
-                run_id=run_id, session_id=session_id, workspace=workspace, kind="runtime_event",
-                summary=f"Artifact extraction had a problem: {type(exc).__name__}: {exc}", data={"error": str(exc)},
-            ))
+            self.store.add_event(
+                RunEvent(
+                    run_id=run_id,
+                    session_id=session_id,
+                    workspace=workspace,
+                    kind="runtime_event",
+                    summary=f"Artifact extraction had a problem: {type(exc).__name__}: {exc}",
+                    data={"error": str(exc)},
+                )
+            )
         self._stop_flags.pop(run_id, None)
         return self.store.get_run(run_id) or {}
 
     def _settle_run(
-        self, client: HermesClient, session_id: str, run_id: str, terminal: dict[str, Any] | None,
-        terminal_kind: str, stream_failed: Exception | None, workspace: str,
+        self,
+        client: HermesClient,
+        session_id: str,
+        run_id: str,
+        terminal: dict[str, Any] | None,
+        terminal_kind: str,
+        stream_failed: Exception | None,
+        workspace: str,
     ) -> dict[str, Any]:
-        scope = self.scope(workspace)
-        requested_model = self.settings.model(workspace)
-        requested_provider = self.settings.provider(workspace)
-        result: dict[str, Any] = {"status": "unknown", "output": "", "error": "", "raw": None, "served_model": "", "worker": "worker not reported", "latency_ms": None}
+        result: dict[str, Any] = {
+            "status": "unknown",
+            "output": "",
+            "error": "",
+            "raw": None,
+            "served_model": "",
+            "worker": "worker not reported",
+            "latency_ms": None,
+        }
 
         def apply_terminal(raw: dict[str, Any], kind: str) -> None:
             result["raw"] = raw
             result["output"] = str(raw.get("output") or raw.get("final_response") or "")
-            rt = raw.get("runtime") if isinstance(raw.get("runtime"), dict) else {}
+            raw_rt = raw.get("runtime")
+            rt: dict[str, Any] = raw_rt if isinstance(raw_rt, dict) else {}
             result["served_model"] = str(rt.get("model") or rt.get("served_model") or raw.get("model") or "")
             result["worker"] = str(raw.get("worker") or rt.get("worker") or "worker not reported")
-            latency = raw.get("latency_ms") or (raw.get("usage") or {}).get("latency_ms") if isinstance(raw.get("usage"), dict) else raw.get("latency_ms")
+            raw_usage = raw.get("usage")
+            latency = raw.get("latency_ms")
+            if isinstance(raw_usage, dict):
+                latency = latency or raw_usage.get("latency_ms")
             if isinstance(latency, (int, float)):
                 result["latency_ms"] = float(latency)
             if kind == "finished" or raw.get("event") == "run.completed":
@@ -377,7 +468,11 @@ class RunMixin:
             try:
                 state = client.get_run(req.run_id)
                 controls = state.get("pending_controls") or []
-                matches = [c for c in controls if isinstance(c, dict) and c.get("kind") == "approval" and (not req.action or c.get("command") == req.action)]
+                matches = [
+                    c
+                    for c in controls
+                    if isinstance(c, dict) and c.get("kind") == "approval" and (not req.action or c.get("command") == req.action)
+                ]
                 if not matches and len(controls) == 1:
                     matches = [controls[0]]
                 if matches:
@@ -398,9 +493,15 @@ class RunMixin:
         self.store.update_approval(approval_id, status=status, decision=choice, decided_at=time.time(), error="")
         updated = self.store.get_approval(approval_id)
         assert updated is not None
-        self.store.add_event(RunEvent(
-            run_id=req.run_id, session_id=req.session_id, workspace=req.workspace, kind="approval_decided",
-            tool=req.tool, summary=f"User chose {choice} for {req.tool}." + (f" {why}" if why else ""),
-            data={"approval_id": approval_id, "choice": choice, "response": response, "note": why},
-        ))
+        self.store.add_event(
+            RunEvent(
+                run_id=req.run_id,
+                session_id=req.session_id,
+                workspace=req.workspace,
+                kind="approval_decided",
+                tool=req.tool,
+                summary=f"User chose {choice} for {req.tool}." + (f" {why}" if why else ""),
+                data={"approval_id": approval_id, "choice": choice, "response": response, "note": why},
+            )
+        )
         return updated

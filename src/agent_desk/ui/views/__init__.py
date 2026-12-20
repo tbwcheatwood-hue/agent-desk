@@ -1,4 +1,5 @@
 """Primary panel views for Agent Desk."""
+
 from __future__ import annotations
 
 from .artifacts import ArtifactsView

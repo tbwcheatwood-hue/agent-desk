@@ -1,51 +1,40 @@
 """Setup and live-check dialog."""
+
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSpinBox,
-    QSplitter,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, ServiceCheck, WorkspaceScope
+from ...contracts import CODING, PERSONAL, WORKSPACES, ServiceCheck
 from ...providers import PROVIDER_LABELS
 from ...service import Service
 from ...workspace import ProjectProfile
-from ..theme import PALETTE, badge_style, mono_font, ui_font
-from ..widgets import Badge, Dot, FunctionWorker, SectionLabel, clear_layout
-
-
-from .common import _header, _mono_edit, _scroll, _spawn
+from ..widgets import Badge, FunctionWorker, SectionLabel, clear_layout
+from .common import _header, _scroll, _spawn
 
 
 class SetupDialog(QDialog):
     """Live setup checks and one-project approval. Every status here comes from a real call."""
 
-    def __init__(self, service: Service, on_changed: Callable[[], None] | None = None, parent: QWidget | None = None, *, auto_run: bool = True):
+    def __init__(
+        self, service: Service, on_changed: Callable[[], None] | None = None, parent: QWidget | None = None, *, auto_run: bool = True
+    ):
         super().__init__(parent)
         self.service = service
         self.on_changed = on_changed or (lambda: None)
@@ -197,12 +186,18 @@ class SetupDialog(QDialog):
         SectionLabel("LIVE CHECKS")
         lay.addWidget(SectionLabel("LIVE CHECKS"))
         self._rows[PERSONAL] = {}
-        for key, label in (("hermes", "Hermes runtime (Personal profile, port 8650)"), ("provider", "Model provider"), ("policy", "Workspace boundary")):
+        for key, label in (
+            ("hermes", "Hermes runtime (Personal profile, port 8650)"),
+            ("provider", "Model provider"),
+            ("policy", "Workspace boundary"),
+        ):
             _, badge, title_lbl, detail = self._check_row(lay)
             title_lbl.setText(label)
             self._rows[PERSONAL][key] = (badge, title_lbl, detail)
         self._rows[PERSONAL]["policy"][0].set_state("live", "configured")
-        self._rows[PERSONAL]["policy"][2].setText("Hermes toolsets: todo only. No MCP Bridge config exists in this profile. No repository path is stored for Personal.")
+        self._rows[PERSONAL]["policy"][2].setText(
+            "Hermes toolsets: todo only. No MCP Bridge config exists in this profile. No repository path is stored for Personal."
+        )
         # path info
         prof = QLabel(f"Profile home: {self.service.paths.profile_home(PERSONAL)}")
         prof.setObjectName("faint")
@@ -297,7 +292,11 @@ class SetupDialog(QDialog):
         lay.addWidget(info)
         lay.addWidget(SectionLabel("LIVE CHECKS"))
         self._rows[CODING] = {}
-        for key, label in (("hermes", "Hermes runtime (Coding profile, port 8651)"), ("provider", "Model provider"), ("bridge", "Tim's MCP Bridge (approved project only)")):
+        for key, label in (
+            ("hermes", "Hermes runtime (Coding profile, port 8651)"),
+            ("provider", "Model provider"),
+            ("bridge", "Tim's MCP Bridge (approved project only)"),
+        ):
             _, badge, title_lbl, detail = self._check_row(lay)
             title_lbl.setText(label)
             self._rows[CODING][key] = (badge, title_lbl, detail)
@@ -379,13 +378,34 @@ class SetupDialog(QDialog):
         title.setWordWrap(True)
         lay.addWidget(title)
         points = [
-            ("Separate Hermes homes", "Personal runs on 127.0.0.1:8650 from its own profile home. Coding runs on 127.0.0.1:8651 from another profile home. Each has its own config.yaml, .env, sessions, memory, skills, and cron jobs. Switching workspaces never moves history or credentials."),
-            ("Coding modes", "Ask and Plan load only read-only Bridge tools and run Bridge with BRIDGE_READ_ONLY=true. Build loads ide_patch_preview/apply/undo and build_run; every MCP call is gated by Hermes with trust: untrusted and requires your approval."),
-            ("One project", "BRIDGE_WORKSPACE is the approved project itself. BRIDGE_WRITE_ALLOW contains '.' for the build runner and the project's own top-level entries for patch writes. Git commit, push, and deploy are not available tools."),
-            ("Named checks", "build_run accepts only operation names you ticked for this project. Checks run inside Tim's MCP Bridge bubblewrap sandbox with network disabled and host secrets filtered out."),
-            ("Memory", "The agent can propose memory, but nothing is saved until you approve it. Approved entries are written to the workspace Hermes memories/MEMORY.md. Personal memory reaches Coding only when you enable sharing and mark an entry shared."),
-            ("Context handoff", "Only the reviewed brief you see in the handoff dialog is inserted into a new conversation in the other workspace. Raw history, tool outputs, and repository files are not copied."),
-            ("Honest labels", "A check result is marked VERIFIED only after a real build_run exits successfully; a provider is LIVE only after a real request succeeds; failed checks stay failed with their error."),
+            (
+                "Separate Hermes homes",
+                "Personal runs on 127.0.0.1:8650 from its own profile home. Coding runs on 127.0.0.1:8651 from another profile home. Each has its own config.yaml, .env, sessions, memory, skills, and cron jobs. Switching workspaces never moves history or credentials.",
+            ),
+            (
+                "Coding modes",
+                "Ask and Plan load only read-only Bridge tools and run Bridge with BRIDGE_READ_ONLY=true. Build loads ide_patch_preview/apply/undo and build_run; every MCP call is gated by Hermes with trust: untrusted and requires your approval.",
+            ),
+            (
+                "One project",
+                "BRIDGE_WORKSPACE is the approved project itself. BRIDGE_WRITE_ALLOW contains '.' for the build runner and the project's own top-level entries for patch writes. Git commit, push, and deploy are not available tools.",
+            ),
+            (
+                "Named checks",
+                "build_run accepts only operation names you ticked for this project. Checks run inside Tim's MCP Bridge bubblewrap sandbox with network disabled and host secrets filtered out.",
+            ),
+            (
+                "Memory",
+                "The agent can propose memory, but nothing is saved until you approve it. Approved entries are written to the workspace Hermes memories/MEMORY.md. Personal memory reaches Coding only when you enable sharing and mark an entry shared.",
+            ),
+            (
+                "Context handoff",
+                "Only the reviewed brief you see in the handoff dialog is inserted into a new conversation in the other workspace. Raw history, tool outputs, and repository files are not copied.",
+            ),
+            (
+                "Honest labels",
+                "A check result is marked VERIFIED only after a real build_run exits successfully; a provider is LIVE only after a real request succeeds; failed checks stay failed with their error.",
+            ),
         ]
         for head, body in points:
             card = QFrame()
@@ -421,8 +441,12 @@ class SetupDialog(QDialog):
             route = self.service.registry.route(ws, combo.currentData())
             if route is None:
                 continue
-            state = "LIVE" if route.live and (route.completion_ok or not route.detail) else ("checked" if route.checked_at else "not checked")
-            label.setText(f"Endpoint: {route.base_url}  ·  Credential: {route.key_source}  ·  Cache: {state}  ·  {route.detail or 'Run live checks to verify.'}")
+            state = (
+                "LIVE" if route.live and (route.completion_ok or not route.detail) else ("checked" if route.checked_at else "not checked")
+            )
+            label.setText(
+                f"Endpoint: {route.base_url}  ·  Credential: {route.key_source}  ·  Cache: {state}  ·  {route.detail or 'Run live checks to verify.'}"
+            )
 
     def _refresh_key_labels(self) -> None:
         labels = getattr(self, "key_source_labels", {})
@@ -442,7 +466,9 @@ class SetupDialog(QDialog):
         self.key_inputs[workspace].setText("")
         self._refresh_key_labels()
         self._refresh_provider_info()
-        self.footer_label.setText(f"OpenAI key saved for {workspace.title()} ({'remembered in profile .env' if remember else 'memory for this session only'}). Run live checks to verify it.")
+        self.footer_label.setText(
+            f"OpenAI key saved for {workspace.title()} ({'remembered in profile .env' if remember else 'memory for this session only'}). Run live checks to verify it."
+        )
         self.on_changed()
 
     def _clear_key(self, workspace: str) -> None:
@@ -543,7 +569,8 @@ class SetupDialog(QDialog):
     def restart_runtime(self, workspace: str) -> None:
         self._set_buttons_busy(workspace, True, "Restarting Hermes runtime…")
         _spawn(
-            self, lambda: self.service.ensure_ready(workspace, force_restart=True),
+            self,
+            lambda: self.service.ensure_ready(workspace, force_restart=True),
             lambda res: self._after_restart(workspace, res),
             lambda message: self._after_error(workspace, message),
         )
@@ -566,7 +593,12 @@ class SetupDialog(QDialog):
             self.service.settings.set("onboarding_done", True)
             return checks
 
-        _spawn(self, task, lambda checks: self._after_checks(workspace, checks, full=full_provider), lambda message: self._after_error(workspace, message))
+        _spawn(
+            self,
+            task,
+            lambda checks: self._after_checks(workspace, checks, full=full_provider),
+            lambda message: self._after_error(workspace, message),
+        )
 
     def _set_buttons_busy(self, workspace: str, busy: bool, message: str = "") -> None:
         buttons = getattr(self, "_run_buttons", {}).get(workspace, ())
@@ -603,9 +635,14 @@ class SetupDialog(QDialog):
             badge, title, detail = self._rows[workspace][key]
             state = c.state if c.ok else (c.state if c.state not in ("live",) else "failed")
             label = {
-                "live": "LIVE", "failed": "FAILED", "denied": "DENIED", "unavailable": "UNAVAILABLE",
-                "skipped_dependency": "SKIPPED", "skipped_pending_project": "NO PROJECT",
-                "incompatible_schema": "INCOMPATIBLE", "not checked": "NOT CHECKED",
+                "live": "LIVE",
+                "failed": "FAILED",
+                "denied": "DENIED",
+                "unavailable": "UNAVAILABLE",
+                "skipped_dependency": "SKIPPED",
+                "skipped_pending_project": "NO PROJECT",
+                "incompatible_schema": "INCOMPATIBLE",
+                "not checked": "NOT CHECKED",
             }.get(state, state.replace("_", " ").upper())
             badge.set_state(state, label)
             latency = f"{c.latency_ms:.0f} ms" if c.latency_ms is not None else ""

@@ -1,4 +1,5 @@
 """Application paths, workspace settings, and profile runtime links."""
+
 from __future__ import annotations
 
 import json

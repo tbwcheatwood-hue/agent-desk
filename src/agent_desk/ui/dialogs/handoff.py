@@ -1,49 +1,39 @@
 """Context handoff dialog."""
+
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
-    QFileDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSpinBox,
-    QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, ServiceCheck, WorkspaceScope
-from ...providers import PROVIDER_LABELS
+from ...contracts import CODING, PERSONAL
 from ...service import Service
-from ...workspace import ProjectProfile
-from ..theme import PALETTE, badge_style, mono_font, ui_font
-from ..widgets import Badge, Dot, FunctionWorker, SectionLabel, clear_layout
-
-
+from ..theme import ui_font
+from ..widgets import Badge, FunctionWorker, SectionLabel
 from .common import _header, _mono_edit, _scroll
 
 
 class HandoffDialog(QDialog):
-    def __init__(self, service: Service, source_workspace: str, source_session_id: str, on_created: Callable[[Any], None] | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        service: Service,
+        source_workspace: str,
+        source_session_id: str,
+        on_created: Callable[[Any], None] | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self.service = service
         self.source_workspace = source_workspace
@@ -92,7 +82,9 @@ class HandoffDialog(QDialog):
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setObjectName("codeMuted")
         self.notes_edit.setFont(ui_font(10.0))
-        self.notes_edit.setPlaceholderText("Add what the other workspace should know. This is the only editable free-text field that crosses the boundary.")
+        self.notes_edit.setPlaceholderText(
+            "Add what the other workspace should know. This is the only editable free-text field that crosses the boundary."
+        )
         self.notes_edit.setMinimumHeight(100)
         self._section("RECENT GOAL", self.goal_label)
         self._section("LATEST RESULT IN SOURCE CONVERSATION", self.result_view, stretch=1)
@@ -137,7 +129,9 @@ class HandoffDialog(QDialog):
         if mem:
             self.memory_label.setText("\n".join(f"• {m}" for m in mem))
         else:
-            self.memory_label.setText("None. Only approved entries from the source workspace would be included, and you can turn them off above.")
+            self.memory_label.setText(
+                "None. Only approved entries from the source workspace would be included, and you can turn them off above."
+            )
         self.footer_label.setText(
             f"Source: {self.source_workspace.title()} conversation {self.source_session_id[-10:]}  ·  "
             f"Target: a new conversation in {self.target_workspace.title()}. {draft.get('coding_context') or ''}"

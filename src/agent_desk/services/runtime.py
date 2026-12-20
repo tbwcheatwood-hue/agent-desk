@@ -1,11 +1,13 @@
 """Hermes runtime gateway lifecycle and provider selection."""
+
 from __future__ import annotations
 
 from ..contracts import WORKSPACES, ProviderRoute, ServiceCheck
 from ..hermes import HermesClient
+from .context import ServiceContext
 
 
-class RuntimeMixin:
+class RuntimeMixin(ServiceContext):
     def ensure_ready(self, workspace: str, *, force_restart: bool = False) -> ServiceCheck:
         scope = self.scope(workspace)
         borg_key, _ = self.registry.borg_key()
@@ -33,7 +35,9 @@ class RuntimeMixin:
             raise ValueError("Choose a model.")
         self.settings.set_selection(workspace, provider_id, model.strip())
 
-    def check_provider(self, workspace: str, provider_id: str | None = None, model: str | None = None, *, completion: bool = True) -> ProviderRoute:
+    def check_provider(
+        self, workspace: str, provider_id: str | None = None, model: str | None = None, *, completion: bool = True
+    ) -> ProviderRoute:
         pid = provider_id or self.settings.provider(workspace)
         mdl = model or (self.settings.model(workspace) if pid == self.settings.provider(workspace) else None)
         return self.registry.test_provider(pid, workspace, mdl, completion=completion)

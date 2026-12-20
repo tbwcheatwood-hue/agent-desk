@@ -1,4 +1,5 @@
 """Skill drafting, installation into Hermes profiles, and live example verification."""
+
 from __future__ import annotations
 
 import json
@@ -9,9 +10,10 @@ from typing import Any
 
 from ..contracts import CODING, PERSONAL, WORKSPACES, RunEvent, SkillEntry
 from ..paths import _atomic_write
+from .context import ServiceContext
 
 
-class SkillMixin:
+class SkillMixin(ServiceContext):
     def list_skills(self) -> list[SkillEntry]:
         return self.store.list_skills()
 
@@ -20,7 +22,18 @@ class SkillMixin:
         slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
         return slug or f"skill-{uuid.uuid4().hex[:6]}"
 
-    def save_skill(self, *, name: str, description: str, instructions: str, version: str = "0.1.0", required_tools: list[str] | None = None, permission_scope: str = "workspace-only", fixture: dict[str, Any] | None = None, skill_id: str | None = None) -> SkillEntry:
+    def save_skill(
+        self,
+        *,
+        name: str,
+        description: str,
+        instructions: str,
+        version: str = "0.1.0",
+        required_tools: list[str] | None = None,
+        permission_scope: str = "workspace-only",
+        fixture: dict[str, Any] | None = None,
+        skill_id: str | None = None,
+    ) -> SkillEntry:
         if not name.strip():
             raise ValueError("Skill name is required.")
         if not instructions.strip():
@@ -35,15 +48,21 @@ class SkillMixin:
         if not fx:
             fx = {"prompt": "Reply with exactly: SKILL READY", "expected_contains": ["SKILL READY"]}
         entry = SkillEntry(
-            id=existing.id if existing else f"skill-{uuid.uuid4().hex[:10]}", name=name.strip(), slug=slug,
+            id=existing.id if existing else f"skill-{uuid.uuid4().hex[:10]}",
+            name=name.strip(),
+            slug=slug,
             version=version.strip() or ("0.1.0" if existing is None else existing.version),
-            description=description.strip(), instructions=instructions.strip(),
+            description=description.strip(),
+            instructions=instructions.strip(),
             required_tools=list(required_tools if required_tools is not None else (existing.required_tools if existing else [])),
-            permission_scope=permission_scope, source=existing.source if existing else "user",
-            status=existing.status if existing else "draft", fixture=fx,
+            permission_scope=permission_scope,
+            source=existing.source if existing else "user",
+            status=existing.status if existing else "draft",
+            fixture=fx,
             last_verified_at=existing.last_verified_at if existing else None,
             last_verified_result=existing.last_verified_result if existing else "",
-            created_at=existing.created_at if existing else now, updated_at=now,
+            created_at=existing.created_at if existing else now,
+            updated_at=now,
         )
         self.store.add_skill(entry)
         if existing and existing.status in ("installed", "verified", "failed"):
@@ -96,12 +115,15 @@ class SkillMixin:
         started = time.time()
         try:
             result = self.registry.chat(
-                workspace, pid, model,
+                workspace,
+                pid,
+                model,
                 [
                     {"role": "system", "content": f"You are executing an installed Agent Desk skill: {skill.name}.\n{skill.instructions}"},
                     {"role": "user", "content": prompt},
                 ],
-                max_tokens=400, timeout=60.0,
+                max_tokens=400,
+                timeout=60.0,
             )
             content = result["content"]
             missing = [x for x in expected if x.lower() not in content.lower()]
@@ -115,16 +137,26 @@ class SkillMixin:
             summary = (
                 f"PASS in {result['latency_ms']:.0f} ms via {pid} ({result.get('served_model') or model}); "
                 f"expected substrings satisfied: {', '.join(expected)}."
-                if passed else
-                f"FAIL via {pid} ({model}): " + (f"missing {missing}; " if missing else "") + (f"regex {regex!r} did not match; " if not regex_ok else "") + f"model said: {content[:160]!r}"
+                if passed
+                else f"FAIL via {pid} ({model}): "
+                + (f"missing {missing}; " if missing else "")
+                + (f"regex {regex!r} did not match; " if not regex_ok else "")
+                + f"model said: {content[:160]!r}"
             )
             status = "verified" if passed else "failed"
         except Exception as exc:  # noqa: BLE001
             summary = f"FAIL: the live example could not run through {pid}: {exc}"
             status = "failed"
         self.store.update_skill(skill_id, status=status, last_verified_at=time.time(), last_verified_result=summary, updated_at=time.time())
-        self.store.add_event(RunEvent(
-            run_id="", session_id="", workspace=workspace, kind="runtime_event", tool="skill_verify",
-            summary=f"Skill '{skill.name}' {status}: {summary}", data={"skill_id": skill_id, "status": status, "elapsed_s": round(time.time() - started, 1)},
-        ))
+        self.store.add_event(
+            RunEvent(
+                run_id="",
+                session_id="",
+                workspace=workspace,
+                kind="runtime_event",
+                tool="skill_verify",
+                summary=f"Skill '{skill.name}' {status}: {summary}",
+                data={"skill_id": skill_id, "status": status, "elapsed_s": round(time.time() - started, 1)},
+            )
+        )
         return self.store.get_skill(skill_id)  # type: ignore[return-value]

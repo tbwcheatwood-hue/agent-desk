@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import types
 
 import httpx
 import pytest
@@ -12,7 +11,6 @@ from agent_desk.contracts import CODING, PERSONAL, ServiceCheck
 from agent_desk.hermes import (
     HermesClient,
     HermesError,
-    HermesGatewayManager,
     HermesStreamLost,
     normalize_hermes_event,
     redact_text,
@@ -112,7 +110,11 @@ def client() -> HermesClient:
 
 
 def test_request_headers_success_empty_and_invalid_json(http):
-    http.responses = [FakeResponse(200, {"features": {"run_submission": True}}), FakeResponse(204, content=b""), FakeResponse(200, bad_json=True, content=b"{")]
+    http.responses = [
+        FakeResponse(200, {"features": {"run_submission": True}}),
+        FakeResponse(204, content=b""),
+        FakeResponse(200, bad_json=True, content=b"{"),
+    ]
     c = client()
     assert c.base_url == "http://127.0.0.1:9999"
     assert c.capabilities() == {"features": {"run_submission": True}}
@@ -161,9 +163,18 @@ def test_request_transport_error_mapping(http, exc, fragment):
 
 
 def test_submit_run_body_and_idempotency_header(http):
-    http.responses = [FakeResponse(200, {"run_id": "run-1"}), FakeResponse(200, {"run_id": "run-2"}), FakeResponse(200, {"run_id": "run-3"})]
+    http.responses = [
+        FakeResponse(200, {"run_id": "run-1"}),
+        FakeResponse(200, {"run_id": "run-2"}),
+        FakeResponse(200, {"run_id": "run-3"}),
+    ]
     c = client()
-    assert c.submit_run(input_text="hello", session_id="s1", model="qwen", provider="borg", instructions="be brief", idempotency_key="idem-1")["run_id"] == "run-1"
+    assert (
+        c.submit_run(input_text="hello", session_id="s1", model="qwen", provider="borg", instructions="be brief", idempotency_key="idem-1")[
+            "run_id"
+        ]
+        == "run-1"
+    )
     body = http.requests[0]
     assert body["method"] == "POST" and body["url"].endswith("/v1/runs")
     assert body["json"] == {"input": "hello", "session_id": "s1", "model": "qwen", "provider": "custom:borg", "instructions": "be brief"}
@@ -237,7 +248,14 @@ def test_jobs_wrappers(http):
     assert c.get_job("j1")["state"] == "scheduled"
     job = c.create_job(name="n", prompt="p", schedule="in 5m", timezone="UTC", deliver="local", repeat=1)
     assert job["repeat"] == {"times": 1}
-    assert http.requests[-1]["json"] == {"name": "n", "prompt": "p", "schedule": "in 5m", "timezone": "UTC", "deliver": "local", "repeat": 1}
+    assert http.requests[-1]["json"] == {
+        "name": "n",
+        "prompt": "p",
+        "schedule": "in 5m",
+        "timezone": "UTC",
+        "deliver": "local",
+        "repeat": 1,
+    }
     assert c.update_job("j2", state="paused")["state"] == "paused"
     assert http.requests[-1]["method"] == "PATCH" and http.requests[-1]["json"] == {"state": "paused"}
     assert c.pause_job("j2")["state"] == "paused"
@@ -251,17 +269,17 @@ def test_stream_run_parses_sse_and_errors(monkeypatch):
     FakeHTTP.reset()
     monkeypatch.setattr(hermes.httpx, "Client", FakeHTTP)
     lines = [
-        "data: {\"event\": \"run.started\"}",
+        'data: {"event": "run.started"}',
         "",
         ": keepalive",
-        "data: {\"event\": \"message.delta\",",
-        "data:  \"delta\": \"hi\"}",
+        'data: {"event": "message.delta",',
+        'data:  "delta": "hi"}',
         "",
         "data: not-json",
         "",
         "data: [1, 2]",
         "",
-        "data: {\"event\": \"run.completed\"}",
+        'data: {"event": "run.completed"}',
         "",
     ]
     FakeHTTP.stream_responses = [
@@ -307,7 +325,11 @@ def test_normalize_runtime_lifecycle_events():
     assert normalize_hermes_event({"event": "reasoning.available", "text": "secret"}, **base) is None
     commentary = normalize_hermes_event({"event": "message.interim", "text": "working"}, **base)
     assert commentary.kind == "commentary" and commentary.summary == "working"
-    for name, expected in (("run.queued", "Hermes accepted the run."), ("run.started", "Hermes accepted the run."), ("run.running", "Hermes is running the goal.")):
+    for name, expected in (
+        ("run.queued", "Hermes accepted the run."),
+        ("run.started", "Hermes accepted the run."),
+        ("run.running", "Hermes is running the goal."),
+    ):
         ev = normalize_hermes_event({"event": name}, **base)
         assert ev.kind == "running" and ev.summary == expected
     finished = normalize_hermes_event({"event": "run.completed", "output": "ok"}, **base)
@@ -327,7 +349,12 @@ def test_normalize_runtime_lifecycle_events():
 def test_normalize_tool_approval_and_helper_events():
     base = {"run_id": "r1", "session_id": "s1", "workspace": CODING}
     started = normalize_hermes_event({"event": "tool.started", "tool": "ide_read_file", "preview": "reading", "tool_call_id": "c1"}, **base)
-    assert started.kind == "tool_proposed" and started.tool == "ide_read_file" and started.summary == "reading" and started.tool_call_id == "c1"
+    assert (
+        started.kind == "tool_proposed"
+        and started.tool == "ide_read_file"
+        and started.summary == "reading"
+        and started.tool_call_id == "c1"
+    )
     default_start = normalize_hermes_event({"event": "tool.started"}, **base)
     assert default_start.tool == "tool" and default_start.summary == "tool proposed"
     ok = normalize_hermes_event({"event": "tool.completed", "tool": "build_run", "duration": 1.5}, **base)
@@ -352,7 +379,9 @@ def test_normalize_tool_approval_and_helper_events():
 
     by_desc = normalize_hermes_event({"event": "approval.request", "description": "Approve to run 'build_run' once, or deny."}, **base)
     assert by_desc.tool == "build_run"
-    explicit = normalize_hermes_event({"event": "approval.request", "tool": "custom-tool", "command": "MCP tool 'other' wants to run."}, **base)
+    explicit = normalize_hermes_event(
+        {"event": "approval.request", "tool": "custom-tool", "command": "MCP tool 'other' wants to run."}, **base
+    )
     assert explicit.tool == "custom-tool"
     unknown = normalize_hermes_event({"event": "approval.request", "description": "Please decide."}, **base)
     assert unknown.tool == "workspace action"

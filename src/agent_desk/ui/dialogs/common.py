@@ -1,45 +1,30 @@
 """Shared helpers for Agent Desk dialogs."""
+
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QFileDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
-    QSpinBox,
-    QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, ServiceCheck, WorkspaceScope
-from ...providers import PROVIDER_LABELS
-from ...service import Service
-from ...workspace import ProjectProfile
-from ..theme import PALETTE, badge_style, mono_font, ui_font
-from ..widgets import Badge, Dot, FunctionWorker, SectionLabel, clear_layout
+from ..theme import mono_font
+from ..widgets import FunctionWorker
 
 
-def _spawn(dialog: QDialog, fn: Callable[[], Any], on_ok: Callable[[Any], None], on_err: Callable[[str], None] | None = None) -> FunctionWorker:
+def _spawn(
+    dialog: QDialog, fn: Callable[[], Any], on_ok: Callable[[Any], None], on_err: Callable[[str], None] | None = None
+) -> FunctionWorker:
     worker = FunctionWorker(fn, dialog)
     if not hasattr(dialog, "_workers"):
         dialog._workers = set()  # type: ignore[attr-defined]
@@ -68,6 +53,7 @@ def _spawn(dialog: QDialog, fn: Callable[[], Any], on_ok: Callable[[Any], None],
     worker.start()
     return worker
 
+
 def _header(dialog: QDialog, title: str, subtitle: str) -> QVBoxLayout:
     root = QVBoxLayout(dialog)
     root.setContentsMargins(22, 18, 22, 18)
@@ -91,6 +77,7 @@ def _header(dialog: QDialog, title: str, subtitle: str) -> QVBoxLayout:
     root.addLayout(top)
     return root
 
+
 def _mono_edit(text: str = "", *, readonly: bool = True, object_name: str = "code") -> QPlainTextEdit:
     edit = QPlainTextEdit()
     edit.setObjectName(object_name)
@@ -99,6 +86,7 @@ def _mono_edit(text: str = "", *, readonly: bool = True, object_name: str = "cod
     edit.setReadOnly(readonly)
     edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap if object_name == "code" else QPlainTextEdit.LineWrapMode.WidgetWidth)
     return edit
+
 
 def _scroll(widget: QWidget) -> QScrollArea:
     area = QScrollArea()

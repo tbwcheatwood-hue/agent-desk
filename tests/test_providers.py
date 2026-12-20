@@ -246,7 +246,11 @@ def test_test_provider_transport_and_http_failures(reg, response, fragment):
 
 
 def test_test_provider_no_chat_models(reg):
-    FakeClient.responses = [FakeResp(200, {"data": []}), FakeResp(200, {"data": [{"id": "embed-only"}, {"name": "no-id"}]}), FakeResp(200, {"data": "oops"})]
+    FakeClient.responses = [
+        FakeResp(200, {"data": []}),
+        FakeResp(200, {"data": [{"id": "embed-only"}, {"name": "no-id"}]}),
+        FakeResp(200, {"data": "oops"}),
+    ]
     for _ in range(3):
         route = reg.test_provider("ollama", PERSONAL, completion=True)
         assert route.live is False and route.models == []
@@ -282,7 +286,11 @@ def test_chat_success_request_shape_and_normalization(reg, monkeypatch):
     call = FakeClient.calls[0]
     assert call["kind"] == "POST" and call["url"] == "http://127.0.0.1:8080/v1/chat/completions"
     assert call["body"] == {
-        "model": "qwen", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 77, "temperature": 0.1, "stream": False,
+        "model": "qwen",
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 77,
+        "temperature": 0.1,
+        "stream": False,
     }
     assert call["headers"]["Authorization"] == "Bearer borg-secret"
 

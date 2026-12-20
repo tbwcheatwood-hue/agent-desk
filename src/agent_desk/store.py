@@ -1,4 +1,5 @@
 """SQLite persistence for Agent Desk. One database, one schema, no service registry."""
+
 from __future__ import annotations
 
 import json
@@ -16,7 +17,6 @@ from .contracts import (
     RunEvent,
     SessionRef,
     SkillEntry,
-    WorkspaceScope,
 )
 
 SCHEMA = """
@@ -237,21 +237,27 @@ class Store:
         if not row:
             return None
         return SessionRef(
-            workspace=row["workspace"], session_id=row["session_id"], title=row["title"],
-            created_at=row["created_at"], updated_at=row["updated_at"],
-            last_model=row["last_model"], last_provider=row["last_provider"],
+            workspace=row["workspace"],
+            session_id=row["session_id"],
+            title=row["title"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            last_model=row["last_model"],
+            last_provider=row["last_provider"],
         )
 
     def list_conversations(self, workspace: str) -> list[SessionRef]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM conversations WHERE workspace=? ORDER BY updated_at DESC", (workspace,)
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM conversations WHERE workspace=? ORDER BY updated_at DESC", (workspace,)).fetchall()
         return [
             SessionRef(
-                workspace=r["workspace"], session_id=r["session_id"], title=r["title"],
-                created_at=r["created_at"], updated_at=r["updated_at"],
-                last_model=r["last_model"], last_provider=r["last_provider"],
+                workspace=r["workspace"],
+                session_id=r["session_id"],
+                title=r["title"],
+                created_at=r["created_at"],
+                updated_at=r["updated_at"],
+                last_model=r["last_model"],
+                last_provider=r["last_provider"],
             )
             for r in rows
         ]
@@ -273,15 +279,19 @@ class Store:
                 (conversation_id, role, content, run_id, now, _dumps(meta or {})),
             )
             conn.execute("UPDATE conversations SET updated_at=? WHERE session_id=?", (now, conversation_id))
-            return int(cur.lastrowid)
+            return int(cur.lastrowid or 0)
 
     def list_messages(self, conversation_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,)).fetchall()
         return [
             {
-                "id": r["id"], "conversation_id": r["conversation_id"], "role": r["role"],
-                "content": r["content"], "run_id": r["run_id"], "created_at": r["created_at"],
+                "id": r["id"],
+                "conversation_id": r["conversation_id"],
+                "role": r["role"],
+                "content": r["content"],
+                "run_id": r["run_id"],
+                "created_at": r["created_at"],
                 "meta": _loads(r["meta"], {}),
             }
             for r in rows
@@ -289,8 +299,15 @@ class Store:
 
     # -- runs / events -------------------------------------------------------------
     def create_run(
-        self, run_id: str, conversation_id: str, workspace: str, status: str,
-        requested_model: str, requested_provider: str, mode: str = "", project_root: str | None = None,
+        self,
+        run_id: str,
+        conversation_id: str,
+        workspace: str,
+        status: str,
+        requested_model: str,
+        requested_provider: str,
+        mode: str = "",
+        project_root: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         with self._connect() as conn:
@@ -303,8 +320,15 @@ class Store:
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         allowed = {
-            "status", "served_model", "worker", "latency_ms", "ended_at", "error",
-            "stop_requested", "outcome_known", "output",
+            "status",
+            "served_model",
+            "worker",
+            "latency_ms",
+            "ended_at",
+            "error",
+            "stop_requested",
+            "outcome_known",
+            "output",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
@@ -320,16 +344,12 @@ class Store:
 
     def latest_run(self, conversation_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM runs WHERE conversation_id=? ORDER BY started_at DESC LIMIT 1", (conversation_id,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM runs WHERE conversation_id=? ORDER BY started_at DESC LIMIT 1", (conversation_id,)).fetchone()
         return dict(row) if row else None
 
     def list_runs(self, conversation_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM runs WHERE conversation_id=? ORDER BY started_at DESC", (conversation_id,)
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM runs WHERE conversation_id=? ORDER BY started_at DESC", (conversation_id,)).fetchall()
         return [dict(r) for r in rows]
 
     def add_event(self, event: RunEvent | dict[str, Any]) -> int:
@@ -339,12 +359,19 @@ class Store:
                 "INSERT INTO events(run_id, session_id, workspace, seq, kind, timestamp, tool, tool_call_id, summary, data) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
-                    ev["run_id"], ev["session_id"], ev["workspace"], int(ev.get("seq") or 0), ev["kind"],
-                    float(ev.get("timestamp") or time.time()), ev.get("tool") or "", ev.get("tool_call_id") or "",
-                    ev.get("summary") or "", _dumps(ev.get("data") or {}),
+                    ev["run_id"],
+                    ev["session_id"],
+                    ev["workspace"],
+                    int(ev.get("seq") or 0),
+                    ev["kind"],
+                    float(ev.get("timestamp") or time.time()),
+                    ev.get("tool") or "",
+                    ev.get("tool_call_id") or "",
+                    ev.get("summary") or "",
+                    _dumps(ev.get("data") or {}),
                 ),
             )
-            return int(cur.lastrowid)
+            return int(cur.lastrowid or 0)
 
     def list_events(self, run_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -362,10 +389,17 @@ class Store:
     @staticmethod
     def _event_dict(row: sqlite3.Row) -> dict[str, Any]:
         return {
-            "id": row["id"], "run_id": row["run_id"], "session_id": row["session_id"],
-            "workspace": row["workspace"], "seq": row["seq"], "kind": row["kind"],
-            "timestamp": row["timestamp"], "tool": row["tool"], "tool_call_id": row["tool_call_id"],
-            "summary": row["summary"], "data": _loads(row["data"], {}),
+            "id": row["id"],
+            "run_id": row["run_id"],
+            "session_id": row["session_id"],
+            "workspace": row["workspace"],
+            "seq": row["seq"],
+            "kind": row["kind"],
+            "timestamp": row["timestamp"],
+            "tool": row["tool"],
+            "tool_call_id": row["tool_call_id"],
+            "summary": row["summary"],
+            "data": _loads(row["data"], {}),
         }
 
     # -- approvals -----------------------------------------------------------------
@@ -376,11 +410,22 @@ class Store:
                 "INSERT OR REPLACE INTO approvals(id, run_id, session_id, workspace, request_id, tool, action, preview, description, choices, execution_generation, status, created_at, decided_at, decision, error) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    a["id"], a["run_id"], a["session_id"], a["workspace"], a.get("request_id") or "",
-                    a.get("tool") or "", a.get("action") or "", a.get("preview") or "", a.get("description") or "",
-                    _dumps(a.get("choices") or ["once", "deny"]), a.get("execution_generation"),
-                    a.get("status") or "pending", float(a.get("created_at") or time.time()),
-                    a.get("decided_at"), a.get("decision") or "", a.get("error") or "",
+                    a["id"],
+                    a["run_id"],
+                    a["session_id"],
+                    a["workspace"],
+                    a.get("request_id") or "",
+                    a.get("tool") or "",
+                    a.get("action") or "",
+                    a.get("preview") or "",
+                    a.get("description") or "",
+                    _dumps(a.get("choices") or ["once", "deny"]),
+                    a.get("execution_generation"),
+                    a.get("status") or "pending",
+                    float(a.get("created_at") or time.time()),
+                    a.get("decided_at"),
+                    a.get("decision") or "",
+                    a.get("error") or "",
                 ),
             )
 
@@ -398,7 +443,9 @@ class Store:
             row = conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
         return self._approval(row) if row else None
 
-    def list_approvals(self, *, run_id: str | None = None, workspace: str | None = None, pending_only: bool = False) -> list[ApprovalRequest]:
+    def list_approvals(
+        self, *, run_id: str | None = None, workspace: str | None = None, pending_only: bool = False
+    ) -> list[ApprovalRequest]:
         clauses, args = [], []
         if run_id:
             clauses.append("run_id=?")
@@ -416,11 +463,22 @@ class Store:
     @staticmethod
     def _approval(row: sqlite3.Row) -> ApprovalRequest:
         return ApprovalRequest(
-            id=row["id"], run_id=row["run_id"], session_id=row["session_id"], workspace=row["workspace"],
-            request_id=row["request_id"], tool=row["tool"], action=row["action"], preview=row["preview"],
-            description=row["description"], choices=_loads(row["choices"], ["once", "deny"]),
-            execution_generation=row["execution_generation"], status=row["status"],
-            created_at=row["created_at"], decided_at=row["decided_at"], decision=row["decision"], error=row["error"],
+            id=row["id"],
+            run_id=row["run_id"],
+            session_id=row["session_id"],
+            workspace=row["workspace"],
+            request_id=row["request_id"],
+            tool=row["tool"],
+            action=row["action"],
+            preview=row["preview"],
+            description=row["description"],
+            choices=_loads(row["choices"], ["once", "deny"]),
+            execution_generation=row["execution_generation"],
+            status=row["status"],
+            created_at=row["created_at"],
+            decided_at=row["decided_at"],
+            decision=row["decision"],
+            error=row["error"],
         )
 
     # -- artifacts -----------------------------------------------------------------
@@ -431,9 +489,17 @@ class Store:
                 "INSERT OR REPLACE INTO artifacts(id, workspace, session_id, run_id, kind, title, path, content, verified, meta, created_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    a["id"], a["workspace"], a["session_id"], a["run_id"], a["kind"], a["title"],
-                    a.get("path") or "", a.get("content") or "", 1 if a.get("verified") else 0,
-                    _dumps(a.get("meta") or {}), float(a.get("created_at") or time.time()),
+                    a["id"],
+                    a["workspace"],
+                    a["session_id"],
+                    a["run_id"],
+                    a["kind"],
+                    a["title"],
+                    a.get("path") or "",
+                    a.get("content") or "",
+                    1 if a.get("verified") else 0,
+                    _dumps(a.get("meta") or {}),
+                    float(a.get("created_at") or time.time()),
                 ),
             )
 
@@ -465,9 +531,16 @@ class Store:
                 "INSERT OR REPLACE INTO changes(id, workspace, session_id, run_id, patch_id, diff, files, status, created_at, meta) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
-                    c["id"], c["workspace"], c["session_id"], c["run_id"], c.get("patch_id") or "",
-                    c.get("diff") or "", _dumps(c.get("files") or []), c.get("status") or "proposed",
-                    float(c.get("created_at") or time.time()), _dumps(c.get("meta") or {}),
+                    c["id"],
+                    c["workspace"],
+                    c["session_id"],
+                    c["run_id"],
+                    c.get("patch_id") or "",
+                    c.get("diff") or "",
+                    _dumps(c.get("files") or []),
+                    c.get("status") or "proposed",
+                    float(c.get("created_at") or time.time()),
+                    _dumps(c.get("meta") or {}),
                 ),
             )
 
@@ -517,9 +590,15 @@ class Store:
                 "INSERT OR REPLACE INTO memory(id, workspace, content, reason, source, shared, status, created_at, approved_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (
-                    m["id"], m["workspace"], m["content"], m.get("reason") or "", m.get("source") or "",
-                    1 if m.get("shared") else 0, m.get("status") or "pending",
-                    float(m.get("created_at") or time.time()), m.get("approved_at"),
+                    m["id"],
+                    m["workspace"],
+                    m["content"],
+                    m.get("reason") or "",
+                    m.get("source") or "",
+                    1 if m.get("shared") else 0,
+                    m.get("status") or "pending",
+                    float(m.get("created_at") or time.time()),
+                    m.get("approved_at"),
                 ),
             )
 
@@ -537,8 +616,15 @@ class Store:
             rows = conn.execute(f"SELECT * FROM memory{where} ORDER BY created_at DESC", args).fetchall()
         return [
             MemoryEntry(
-                id=r["id"], workspace=r["workspace"], content=r["content"], reason=r["reason"], source=r["source"],
-                shared=bool(r["shared"]), status=r["status"], created_at=r["created_at"], approved_at=r["approved_at"],
+                id=r["id"],
+                workspace=r["workspace"],
+                content=r["content"],
+                reason=r["reason"],
+                source=r["source"],
+                shared=bool(r["shared"]),
+                status=r["status"],
+                created_at=r["created_at"],
+                approved_at=r["approved_at"],
             )
             for r in rows
         ]
@@ -568,11 +654,21 @@ class Store:
                 "INSERT OR REPLACE INTO skills(id, name, slug, version, description, instructions, required_tools, permission_scope, source, status, fixture, last_verified_at, last_verified_result, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    s["id"], s["name"], s["slug"], s.get("version") or "0.1.0", s.get("description") or "",
-                    s.get("instructions") or "", _dumps(s.get("required_tools") or []),
-                    s.get("permission_scope") or "workspace-only", s.get("source") or "", s.get("status") or "draft",
-                    _dumps(s.get("fixture") or {}), s.get("last_verified_at"), s.get("last_verified_result") or "",
-                    float(s.get("created_at") or now), float(s.get("updated_at") or now),
+                    s["id"],
+                    s["name"],
+                    s["slug"],
+                    s.get("version") or "0.1.0",
+                    s.get("description") or "",
+                    s.get("instructions") or "",
+                    _dumps(s.get("required_tools") or []),
+                    s.get("permission_scope") or "workspace-only",
+                    s.get("source") or "",
+                    s.get("status") or "draft",
+                    _dumps(s.get("fixture") or {}),
+                    s.get("last_verified_at"),
+                    s.get("last_verified_result") or "",
+                    float(s.get("created_at") or now),
+                    float(s.get("updated_at") or now),
                 ),
             )
 
@@ -589,19 +685,38 @@ class Store:
     @staticmethod
     def _skill(row: sqlite3.Row) -> SkillEntry:
         return SkillEntry(
-            id=row["id"], name=row["name"], slug=row["slug"], version=row["version"],
-            description=row["description"], instructions=row["instructions"],
-            required_tools=_loads(row["required_tools"], []), permission_scope=row["permission_scope"],
-            source=row["source"], status=row["status"], fixture=_loads(row["fixture"], {}),
-            last_verified_at=row["last_verified_at"], last_verified_result=row["last_verified_result"],
-            created_at=row["created_at"], updated_at=row["updated_at"],
+            id=row["id"],
+            name=row["name"],
+            slug=row["slug"],
+            version=row["version"],
+            description=row["description"],
+            instructions=row["instructions"],
+            required_tools=_loads(row["required_tools"], []),
+            permission_scope=row["permission_scope"],
+            source=row["source"],
+            status=row["status"],
+            fixture=_loads(row["fixture"], {}),
+            last_verified_at=row["last_verified_at"],
+            last_verified_result=row["last_verified_result"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
         )
 
     def update_skill(self, skill_id: str, **fields: Any) -> None:
         allowed = {
-            "name", "slug", "version", "description", "instructions", "required_tools",
-            "permission_scope", "source", "status", "fixture", "last_verified_at",
-            "last_verified_result", "updated_at",
+            "name",
+            "slug",
+            "version",
+            "description",
+            "instructions",
+            "required_tools",
+            "permission_scope",
+            "source",
+            "status",
+            "fixture",
+            "last_verified_at",
+            "last_verified_result",
+            "updated_at",
         }
         updates = {k: (_dumps(v) if k in ("required_tools", "fixture") else v) for k, v in fields.items() if k in allowed}
         if "updated_at" not in updates:
@@ -622,8 +737,14 @@ class Store:
                 "INSERT INTO handoffs(id, source_workspace, target_workspace, source_conversation_id, target_conversation_id, brief, notes, files, created_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (
-                    h["id"], h["source_workspace"], h["target_workspace"], h["source_conversation_id"],
-                    h["target_conversation_id"], h["brief"], h.get("notes") or "", _dumps(h.get("files") or []),
+                    h["id"],
+                    h["source_workspace"],
+                    h["target_workspace"],
+                    h["source_conversation_id"],
+                    h["target_conversation_id"],
+                    h["brief"],
+                    h.get("notes") or "",
+                    _dumps(h.get("files") or []),
                     float(h.get("created_at") or time.time()),
                 ),
             )
@@ -633,9 +754,15 @@ class Store:
             rows = conn.execute("SELECT * FROM handoffs ORDER BY created_at DESC").fetchall()
         return [
             Handoff(
-                id=r["id"], source_workspace=r["source_workspace"], target_workspace=r["target_workspace"],
-                source_conversation_id=r["source_conversation_id"], target_conversation_id=r["target_conversation_id"],
-                brief=r["brief"], notes=r["notes"], files=_loads(r["files"], []), created_at=r["created_at"],
+                id=r["id"],
+                source_workspace=r["source_workspace"],
+                target_workspace=r["target_workspace"],
+                source_conversation_id=r["source_conversation_id"],
+                target_conversation_id=r["target_conversation_id"],
+                brief=r["brief"],
+                notes=r["notes"],
+                files=_loads(r["files"], []),
+                created_at=r["created_at"],
             )
             for r in rows
         ]
@@ -654,7 +781,13 @@ class Store:
             else:
                 rows = conn.execute("SELECT * FROM schedule_log ORDER BY id DESC LIMIT 50").fetchall()
         return [
-            {"id": r["id"], "workspace": r["workspace"], "job_id": r["job_id"], "action": r["action"],
-             "fired_at": r["fired_at"], "result": _loads(r["result"], {})}
+            {
+                "id": r["id"],
+                "workspace": r["workspace"],
+                "job_id": r["job_id"],
+                "action": r["action"],
+                "fired_at": r["fired_at"],
+                "result": _loads(r["result"], {}),
+            }
             for r in rows
         ]

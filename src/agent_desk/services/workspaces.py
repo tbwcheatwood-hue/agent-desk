@@ -1,21 +1,27 @@
 """Workspace scope, project approval, mode, and named-check policy."""
+
 from __future__ import annotations
 
 from ..contracts import CODING, CODING_MODES, PERSONAL, WORKSPACES, WorkspaceScope
 from ..paths import WorkspaceSettings
 from ..workspace import ProjectProfile, ScopeError, create_demo_project, detect_project, tool_caps, validate_project_root
 from .common import CODING_PORT, PERSONAL_PORT
+from .context import ServiceContext
 
 
-class WorkspaceMixin:
+class WorkspaceMixin(ServiceContext):
     def scope(self, workspace: str) -> WorkspaceScope:
         if workspace not in WORKSPACES:
             raise ValueError(f"Unknown workspace: {workspace}")
         ws = self.settings.workspace(workspace)
         if workspace == PERSONAL:
             return WorkspaceScope(
-                workspace=PERSONAL, label="Personal", scope_label="Personal assistant · no repository, no Bridge",
-                profile_home=str(self.paths.profile_home(PERSONAL)), port=PERSONAL_PORT, mode="personal",
+                workspace=PERSONAL,
+                label="Personal",
+                scope_label="Personal assistant · no repository, no Bridge",
+                profile_home=str(self.paths.profile_home(PERSONAL)),
+                port=PERSONAL_PORT,
+                mode="personal",
                 enabled_tools=["conversation", "memory", "skills", "schedules"],
             )
         project = ws.project_root
@@ -37,11 +43,19 @@ class WorkspaceMixin:
         enabled_tools = (read_tools + write_tools) if project else []
         scope_label = f"Coding · {mode.title()} · {profile.name if profile else 'no project approved'}"
         return WorkspaceScope(
-            workspace=CODING, label="Coding", scope_label=scope_label,
-            profile_home=str(self.paths.profile_home(CODING)), port=CODING_PORT, mode=mode,
-            project_root=project, project_name=profile.name if profile else None,
-            toolchains=profile.toolchains if profile else [], checks=available, enabled_checks=selected,
-            bridge_workspace=bridge_workspace, enabled_tools=enabled_tools,
+            workspace=CODING,
+            label="Coding",
+            scope_label=scope_label,
+            profile_home=str(self.paths.profile_home(CODING)),
+            port=CODING_PORT,
+            mode=mode,
+            project_root=project,
+            project_name=profile.name if profile else None,
+            toolchains=profile.toolchains if profile else [],
+            checks=available,
+            enabled_checks=selected,
+            bridge_workspace=bridge_workspace,
+            enabled_tools=enabled_tools,
         )
 
     def workspace_settings(self, workspace: str) -> WorkspaceSettings:

@@ -46,8 +46,17 @@ def test_schema_initialization_is_idempotent_and_complete(tmp_path):
     store = Store(path)
     tables = {r[0] for r in raw(store).execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {
-        "conversations", "messages", "runs", "events", "approvals", "artifacts", "changes",
-        "memory", "skills", "handoffs", "schedule_log",
+        "conversations",
+        "messages",
+        "runs",
+        "events",
+        "approvals",
+        "artifacts",
+        "changes",
+        "memory",
+        "skills",
+        "handoffs",
+        "schedule_log",
     } <= tables
     conv = store.create_conversation("coder", "s1", "Keep me")
     store.add_message(conv.session_id, "user", "hello")
@@ -105,7 +114,18 @@ def test_runs_events_and_corrupt_event_data(store):
     created = store.create_run("r1", "s1", "coding", "running", "qwen", "borg", "build", "/tmp/project")
     assert created["status"] == "running" and created["mode"] == "build" and created["project_root"] == "/tmp/project"
     store.create_run("r2", "s1", "coding", "completed", "qwen", "borg", "ask")
-    store.update_run("r1", status="completed", served_model="qwen", worker="w1", latency_ms=12.5, ended_at=99.0, error="", stop_requested=1, outcome_known=1, output="done")
+    store.update_run(
+        "r1",
+        status="completed",
+        served_model="qwen",
+        worker="w1",
+        latency_ms=12.5,
+        ended_at=99.0,
+        error="",
+        stop_requested=1,
+        outcome_known=1,
+        output="done",
+    )
     store.update_run("r1", project_root="/ignored", bogus="x")
     run = store.get_run("r1")
     assert run["status"] == "completed" and run["served_model"] == "qwen" and run["output"] == "done" and run["stop_requested"] == 1
@@ -117,7 +137,9 @@ def test_runs_events_and_corrupt_event_data(store):
 
     ev1 = RunEvent(run_id="r1", session_id="s1", workspace="coding", kind="running", summary="started", data={"a": 1}, seq=1)
     store.add_event(ev1)
-    store.add_event({"run_id": "r1", "session_id": "s1", "workspace": "coding", "kind": "finished", "summary": "done", "data": {"out": "ok"}})
+    store.add_event(
+        {"run_id": "r1", "session_id": "s1", "workspace": "coding", "kind": "finished", "summary": "done", "data": {"out": "ok"}}
+    )
     events = store.list_events("r1")
     assert [e["kind"] for e in events] == ["running", "finished"]
     assert events[0]["data"] == {"a": 1} and events[0]["seq"] == 1 and events[1]["timestamp"] > 0
@@ -132,8 +154,17 @@ def test_runs_events_and_corrupt_event_data(store):
 
 def test_approvals_create_update_filters_and_corrupt_choices(store):
     req = ApprovalRequest(
-        id="a1", run_id="r1", session_id="s1", workspace="coding", request_id="p1", tool="ide_read_file",
-        action="read", preview="preview", description="desc", choices=["once", "session", "deny"], execution_generation=2,
+        id="a1",
+        run_id="r1",
+        session_id="s1",
+        workspace="coding",
+        request_id="p1",
+        tool="ide_read_file",
+        action="read",
+        preview="preview",
+        description="desc",
+        choices=["once", "session", "deny"],
+        execution_generation=2,
         created_at=100.0,
     )
     store.create_approval(req)
@@ -161,10 +192,27 @@ def test_approvals_create_update_filters_and_corrupt_choices(store):
 
 
 def test_artifacts_crud_filters_and_corrupt_meta(store):
-    art1 = ArtifactRef(id="art1", workspace="coding", session_id="s1", run_id="r1", kind="check_result", title="test ok", content="stdout", verified=True, meta={"exit_code": 0}, created_at=100.0)
+    art1 = ArtifactRef(
+        id="art1",
+        workspace="coding",
+        session_id="s1",
+        run_id="r1",
+        kind="check_result",
+        title="test ok",
+        content="stdout",
+        verified=True,
+        meta={"exit_code": 0},
+        created_at=100.0,
+    )
     store.add_artifact(art1)
-    store.add_artifact(ArtifactRef(id="art2", workspace="coding", session_id="s2", run_id="r2", kind="diff", title="diff", verified=False, created_at=200.0))
-    store.add_artifact({"id": "art3", "workspace": "personal", "session_id": "p1", "run_id": "rp", "kind": "final_answer", "title": "answer"})
+    store.add_artifact(
+        ArtifactRef(
+            id="art2", workspace="coding", session_id="s2", run_id="r2", kind="diff", title="diff", verified=False, created_at=200.0
+        )
+    )
+    store.add_artifact(
+        {"id": "art3", "workspace": "personal", "session_id": "p1", "run_id": "rp", "kind": "final_answer", "title": "answer"}
+    )
     coding = store.list_artifacts("coding")
     assert [a["id"] for a in coding] == ["art2", "art1"]
     assert coding[1]["verified"] is True and coding[1]["meta"] == {"exit_code": 0}
@@ -175,14 +223,38 @@ def test_artifacts_crud_filters_and_corrupt_meta(store):
         conn.execute("UPDATE artifacts SET meta='bad', verified=0 WHERE id='art1'")
     loaded = store.list_artifacts("coding", conversation_id="s1")[0]
     assert loaded["meta"] == {} and loaded["verified"] is False
-    store.add_artifact(ArtifactRef(id="art1", workspace="coding", session_id="s1", run_id="r1", kind="diff", title="replaced", verified=False))
+    store.add_artifact(
+        ArtifactRef(id="art1", workspace="coding", session_id="s1", run_id="r1", kind="diff", title="replaced", verified=False)
+    )
     assert store.list_artifacts("coding", conversation_id="s1")[0]["title"] == "replaced"
 
 
 def test_changes_crud_find_by_patch_and_corrupt_json(store):
-    change = ChangeRef(id="ch1", workspace="coding", session_id="s1", run_id="r1", patch_id="patch-1", diff="+x", files=["a.py"], status="proposed", meta={"k": 1}, created_at=100.0)
+    change = ChangeRef(
+        id="ch1",
+        workspace="coding",
+        session_id="s1",
+        run_id="r1",
+        patch_id="patch-1",
+        diff="+x",
+        files=["a.py"],
+        status="proposed",
+        meta={"k": 1},
+        created_at=100.0,
+    )
     store.add_change(change)
-    store.add_change({"id": "ch2", "workspace": "coding", "session_id": "s2", "run_id": "r2", "patch_id": "patch-2", "files": ["b.py"], "status": "applied", "created_at": 200.0})
+    store.add_change(
+        {
+            "id": "ch2",
+            "workspace": "coding",
+            "session_id": "s2",
+            "run_id": "r2",
+            "patch_id": "patch-2",
+            "files": ["b.py"],
+            "status": "applied",
+            "created_at": 200.0,
+        }
+    )
     assert [c["id"] for c in store.list_changes("coding")] == ["ch2", "ch1"]
     assert [c["id"] for c in store.list_changes("coding", conversation_id="s1")] == ["ch1"]
     assert store.find_change_by_patch("patch-1")["files"] == ["a.py"]
@@ -201,7 +273,19 @@ def test_changes_crud_find_by_patch_and_corrupt_json(store):
 
 
 def test_memory_crud_filters_and_updates(store):
-    store.add_memory(MemoryEntry(id="m1", workspace="personal", content="likes tea", reason="r", source="s", shared=True, status="approved", created_at=100.0, approved_at=110.0))
+    store.add_memory(
+        MemoryEntry(
+            id="m1",
+            workspace="personal",
+            content="likes tea",
+            reason="r",
+            source="s",
+            shared=True,
+            status="approved",
+            created_at=100.0,
+            approved_at=110.0,
+        )
+    )
     store.add_memory({"id": "m2", "workspace": "personal", "content": "pending fact", "created_at": 200.0})
     store.add_memory({"id": "m3", "workspace": "coding", "content": "coding fact"})
     assert {m.id for m in store.list_memory()} == {"m1", "m2", "m3"}
@@ -222,10 +306,21 @@ def test_memory_crud_filters_and_updates(store):
 
 def test_skills_crud_json_roundtrip_and_corrupt_fields(store):
     skill = SkillEntry(
-        id="sk1", name="Checker", slug="checker", version="1.0.0", description="d", instructions="do it",
-        required_tools=["ide_read_file"], permission_scope="read-only", source="user", status="installed",
-        fixture={"prompt": "hello", "expected_contains": ["READY"]}, last_verified_at=50.0, last_verified_result="PASS",
-        created_at=10.0, updated_at=20.0,
+        id="sk1",
+        name="Checker",
+        slug="checker",
+        version="1.0.0",
+        description="d",
+        instructions="do it",
+        required_tools=["ide_read_file"],
+        permission_scope="read-only",
+        source="user",
+        status="installed",
+        fixture={"prompt": "hello", "expected_contains": ["READY"]},
+        last_verified_at=50.0,
+        last_verified_result="PASS",
+        created_at=10.0,
+        updated_at=20.0,
     )
     store.add_skill(skill)
     assert store.get_skill("sk1").required_tools == ["ide_read_file"]
@@ -251,11 +346,28 @@ def test_skills_crud_json_roundtrip_and_corrupt_fields(store):
 
 def test_handoffs_schedule_log_and_corrupt_results(store):
     handoff = Handoff(
-        id="h1", source_workspace="personal", target_workspace="coding", source_conversation_id="p1",
-        target_conversation_id="c1", brief="brief", notes="notes", files=["notes.md"], created_at=100.0,
+        id="h1",
+        source_workspace="personal",
+        target_workspace="coding",
+        source_conversation_id="p1",
+        target_conversation_id="c1",
+        brief="brief",
+        notes="notes",
+        files=["notes.md"],
+        created_at=100.0,
     )
     store.add_handoff(handoff)
-    store.add_handoff({"id": "h2", "source_workspace": "coding", "target_workspace": "personal", "source_conversation_id": "c2", "target_conversation_id": "p2", "brief": "b2", "created_at": 200.0})
+    store.add_handoff(
+        {
+            "id": "h2",
+            "source_workspace": "coding",
+            "target_workspace": "personal",
+            "source_conversation_id": "c2",
+            "target_conversation_id": "p2",
+            "brief": "b2",
+            "created_at": 200.0,
+        }
+    )
     assert [h.id for h in store.list_handoffs()] == ["h2", "h1"]
     assert store.list_handoffs()[1].files == ["notes.md"]
     with raw(store) as conn:
@@ -283,7 +395,9 @@ def test_concurrent_writes_are_serialized_safely(store):
         for i in range(6):
             store.add_message("s1", "user", f"w{worker}-{i}")
             store.add_event(
-                RunEvent(run_id=f"r-{worker}", session_id="s1", workspace="personal", kind="running", summary=f"{worker}-{i}", data={"i": i})
+                RunEvent(
+                    run_id=f"r-{worker}", session_id="s1", workspace="personal", kind="running", summary=f"{worker}-{i}", data={"i": i}
+                )
             )
             count += 1
         return count

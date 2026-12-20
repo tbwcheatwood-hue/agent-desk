@@ -1,4 +1,5 @@
 """Reviewable cross-workspace context handoff briefs."""
+
 from __future__ import annotations
 
 import time
@@ -6,11 +7,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from ..contracts import CODING, PERSONAL, Handoff, SessionRef
+from ..contracts import CODING, PERSONAL, Handoff, MemoryEntry, SessionRef
 from .common import _short
+from .context import ServiceContext
 
 
-class HandoffMixin:
+class HandoffMixin(ServiceContext):
     def build_handoff(self, source_workspace: str, source_session_id: str, *, to_workspace: str | None = None) -> dict[str, Any]:
         """Prepare an explicit, reviewable summary in the source workspace before switching."""
         conv = self.store.get_conversation(source_session_id)
@@ -18,7 +20,7 @@ class HandoffMixin:
             raise ValueError("Conversation not found in this workspace.")
         target = to_workspace or (CODING if source_workspace == PERSONAL else PERSONAL)
 
-        def relevant(ws: str) -> list[dict[str, Any]]:
+        def relevant(ws: str) -> list[MemoryEntry]:
             if ws == CODING and not self.settings.get("memory_shared_with_coding", False):
                 return [e for e in self.store.list_memory(ws, statuses=["approved"]) if not e.shared]
             return self.store.list_memory(ws, statuses=["approved"])
@@ -38,8 +40,12 @@ class HandoffMixin:
         draft = {
             "brief": f"Handoff from {source_workspace.title()} to {target.title()}",
             "notes": notes,
-            "source_workspace": source_workspace, "target_workspace": target, "source_session_id": source_session_id,
-            "recent_goal": last_user, "latest_result": last_assistant, "decisions": decisions,
+            "source_workspace": source_workspace,
+            "target_workspace": target,
+            "source_session_id": source_session_id,
+            "recent_goal": last_user,
+            "latest_result": last_assistant,
+            "decisions": decisions,
             "approved_memory": [e.content for e in mem],
             "coding_context": coding_context,
             "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -51,11 +57,14 @@ class HandoffMixin:
         return str(self.settings.get(f"handoff_note:{source_workspace}:{target_workspace}", ""))
 
     def save_handoff(self, draft: dict[str, Any], notes: str, send: bool = True) -> Handoff:
-        source = draft["source_workspace"]; target = draft["target_workspace"]
+        source = draft["source_workspace"]
+        target = draft["target_workspace"]
         self.settings.set(f"handoff_note:{source}:{target}", notes)
         target_conv: SessionRef
         if send:
-            target_conv = self.new_conversation(target, title=f"Handoff from {source.title()}: {_short(draft.get('recent_goal', ''), 40) or 'context'}")
+            target_conv = self.new_conversation(
+                target, title=f"Handoff from {source.title()}: {_short(draft.get('recent_goal', ''), 40) or 'context'}"
+            )
             lines = [
                 "[Context handoff — review and edit this brief before the agent acts on it.]",
                 f"From: {source.title()}  →  To: {target.title()}",
@@ -69,14 +78,22 @@ class HandoffMixin:
                 lines += ["", "Approved memory explicitly included:", *[f"- {m}" for m in draft["approved_memory"]]]
             if draft.get("coding_context"):
                 lines += ["", draft["coding_context"]]
-            lines += ["", "Only this brief crossed the workspace boundary. Source history, credentials, tools, and project files were not shared."]
+            lines += [
+                "",
+                "Only this brief crossed the workspace boundary. Source history, credentials, tools, and project files were not shared.",
+            ]
             self.store.add_message(target_conv.session_id, "user", "\n".join(lines), None, {"handoff": True, "from": source})
         else:
             target_conv = self.new_conversation(target, title=f"Handoff draft from {source.title()}")
         handoff = Handoff(
-            id=f"handoff-{uuid.uuid4().hex[:10]}", source_workspace=source, target_workspace=target,
-            source_conversation_id=draft["source_session_id"], target_conversation_id=target_conv.session_id,
-            brief=str(draft.get("brief") or ""), notes=notes.strip(), files=list(draft.get("files") or []),
+            id=f"handoff-{uuid.uuid4().hex[:10]}",
+            source_workspace=source,
+            target_workspace=target,
+            source_conversation_id=draft["source_session_id"],
+            target_conversation_id=target_conv.session_id,
+            brief=str(draft.get("brief") or ""),
+            notes=notes.strip(),
+            files=list(draft.get("files") or []),
             created_at=time.time(),
         )
         self.store.add_handoff(handoff)

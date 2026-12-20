@@ -1,18 +1,12 @@
 """Schedules dialog."""
+
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QFileDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -20,25 +14,14 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSpinBox,
     QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, ServiceCheck, WorkspaceScope
-from ...providers import PROVIDER_LABELS
 from ...service import Service
-from ...workspace import ProjectProfile
-from ..theme import PALETTE, badge_style, mono_font, ui_font
-from ..widgets import Badge, Dot, FunctionWorker, SectionLabel, clear_layout
-
-
+from ..widgets import FunctionWorker, SectionLabel
 from .common import _header, _mono_edit, _spawn
 
 
@@ -81,7 +64,9 @@ class SchedulesDialog(QDialog):
         create.clicked.connect(self._create)
         row2.addWidget(create)
         al.addLayout(row2)
-        hint = QLabel("Examples: 'in 15m' creates a one-shot job; 'every 2h' repeats. If the gateway is stopped at the due time, Hermes catches up on its next start.")
+        hint = QLabel(
+            "Examples: 'in 15m' creates a one-shot job; 'every 2h' repeats. If the gateway is stopped at the due time, Hermes catches up on its next start."
+        )
         hint.setObjectName("faint")
         hint.setWordWrap(True)
         al.addWidget(hint)
@@ -148,7 +133,6 @@ class SchedulesDialog(QDialog):
 
     def refresh(self) -> None:
         self.status_label.setText("Loading schedules from the Hermes runtime…")
-        default_actions = self._buttons(False)
         self._set_buttons(False)
 
         def ok(jobs: list[dict[str, Any]]) -> None:
@@ -157,9 +141,11 @@ class SchedulesDialog(QDialog):
             self.list.blockSignals(True)
             self.list.clear()
             for job in jobs:
-                sched = job.get("schedule") if isinstance(job.get("schedule"), dict) else {}
+                raw_sched = job.get("schedule")
+                sched: dict[str, Any] = raw_sched if isinstance(raw_sched, dict) else {}
                 sched_text = sched.get("expr") or sched.get("display") or sched.get("kind") or ""
-                repeat = job.get("repeat") if isinstance(job.get("repeat"), dict) else {}
+                raw_repeat = job.get("repeat")
+                repeat: dict[str, Any] = raw_repeat if isinstance(raw_repeat, dict) else {}
                 line = f"{job.get('name') or job.get('id')}\n{job.get('state', 'unknown')}  ·  {sched_text}"
                 if repeat:
                     line += f"  ·  {repeat.get('completed', 0)}/{repeat.get('times', '∞')}"
@@ -177,7 +163,9 @@ class SchedulesDialog(QDialog):
         def err(message: str) -> None:
             self._set_buttons(True)
             self.status_label.setText(f"Could not load schedules: {message}")
-            self.detail_edit.setPlainText(f"Schedules need the Hermes runtime for {self.workspace.title()}.\n\n{message}\n\nOpen Setup and run live checks to start the gateway.")
+            self.detail_edit.setPlainText(
+                f"Schedules need the Hermes runtime for {self.workspace.title()}.\n\n{message}\n\nOpen Setup and run live checks to start the gateway."
+            )
 
         _spawn(self, lambda: self.service.list_schedules(self.workspace), ok, err)
 
@@ -208,7 +196,9 @@ class SchedulesDialog(QDialog):
         self.status_label.setText("Creating the job in Hermes…")
 
         def ok(job: dict[str, Any]) -> None:
-            self.name_edit.clear(); self.schedule_edit.clear(); self.prompt_edit.clear()
+            self.name_edit.clear()
+            self.schedule_edit.clear()
+            self.prompt_edit.clear()
             self.status_label.setText(f"Hermes created job {job.get('id')} — next run {job.get('next_run_at') or 'not scheduled'}.")
             self.refresh()
             self.on_changed()
@@ -216,7 +206,9 @@ class SchedulesDialog(QDialog):
         def err(message: str) -> None:
             self.status_label.setText(f"Schedule was not created: {message}")
 
-        _spawn(self, lambda: self.service.create_schedule(self.workspace, name=name, prompt=prompt, schedule=sched, deliver="local"), ok, err)
+        _spawn(
+            self, lambda: self.service.create_schedule(self.workspace, name=name, prompt=prompt, schedule=sched, deliver="local"), ok, err
+        )
 
     def _run_now(self) -> None:
         job = self._selected()
@@ -228,7 +220,9 @@ class SchedulesDialog(QDialog):
 
         def ok(res: dict[str, Any]) -> None:
             self._set_buttons(True)
-            self.status_label.setText(f"Manual trigger accepted for {jid}. Hermes state: {res.get('state')}. Press Refresh to see last_status and delivery.")
+            self.status_label.setText(
+                f"Manual trigger accepted for {jid}. Hermes state: {res.get('state')}. Press Refresh to see last_status and delivery."
+            )
             self.on_changed()
 
         def err(message: str) -> None:
@@ -262,7 +256,9 @@ class SchedulesDialog(QDialog):
         if not job:
             return
         jid = str(job.get("id") or "")
-        answer = QMessageBox.question(self, "Delete schedule", f"Delete Hermes job '{job.get('name') or jid}'? This removes its schedule from this profile.")
+        answer = QMessageBox.question(
+            self, "Delete schedule", f"Delete Hermes job '{job.get('name') or jid}'? This removes its schedule from this profile."
+        )
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._set_buttons(False)

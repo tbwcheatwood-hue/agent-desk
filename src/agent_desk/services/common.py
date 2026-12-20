@@ -1,4 +1,5 @@
 """Shared constants and helpers for the service domain modules."""
+
 from __future__ import annotations
 
 from datetime import datetime

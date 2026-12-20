@@ -78,7 +78,7 @@ agent-desk/
 │   └── ui/
 │       ├── theme.py               ink-slate palette, copper active, cool green verified, QSS
 │       ├── widgets.py             logo, badges, message bubbles, empty state, background worker
-│       ├── dialogs/               per-dialog modules; ui/dialogs.py facade re-exports all dialogs
+│       ├── dialogs/               compatibility package re-exporting all dialog modules
 │       ├── views/                 conversation, timeline, changes, artifacts, inspector panels
 │       └── main_window.py         window shell, layout, navigation, RunWorker, run lifecycle
 └── tests/                         contracts, backend, store, providers, hermes, bridge,

@@ -3,6 +3,7 @@
 The Service class is composed from focused mixins under ``agent_desk.services``.
 This module keeps the historical import surface intact for callers and tests.
 """
+
 from __future__ import annotations
 
 import threading

@@ -1,13 +1,15 @@
 """Conversation and message storage helpers."""
+
 from __future__ import annotations
 
 import uuid
 from typing import Any
 
 from ..contracts import SessionRef
+from .context import ServiceContext
 
 
-class ConversationMixin:
+class ConversationMixin(ServiceContext):
     def new_conversation(self, workspace: str, title: str = "New conversation") -> SessionRef:
         session_id = f"desk-{workspace}-{uuid.uuid4().hex[:16]}"
         return self.store.create_conversation(workspace, session_id, title)

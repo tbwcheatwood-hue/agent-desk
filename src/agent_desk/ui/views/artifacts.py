@@ -1,4 +1,5 @@
 """Artifacts view: reports, previews, verified check results, outputs, and answers."""
+
 from __future__ import annotations
 
 import time
@@ -101,7 +102,7 @@ class ArtifactsView(QWidget):
         split.setStretchFactor(1, 2)
         lay.addWidget(split, 1)
 
-    def render(self, artifacts: list[dict[str, Any]], workspace: str, session_id: str | None) -> None:
+    def render(self, artifacts: list[dict[str, Any]], workspace: str, session_id: str | None) -> None:  # type: ignore[override]
         self._artifacts = list(artifacts)
         self.artifacts_list.blockSignals(True)
         self.artifacts_list.clear()
@@ -110,9 +111,7 @@ class ArtifactsView(QWidget):
             if a.get("verified"):
                 flags.append("VERIFIED")
             kind = str(a.get("kind") or "artifact")
-            label = f"{a.get('title') or kind}\n{kind.replace('_', ' ').upper()}" + (
-                f"  ·  {', '.join(flags)}" if flags else ""
-            )
+            label = f"{a.get('title') or kind}\n{kind.replace('_', ' ').upper()}" + (f"  ·  {', '.join(flags)}" if flags else "")
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, a.get("id"))
             self.artifacts_list.addItem(item)
@@ -121,8 +120,7 @@ class ArtifactsView(QWidget):
             f"{len(self._artifacts)} artifact(s) for this {workspace.title()} conversation. "
             "VERIFIED marks only come from a real successful check."
             if session_id
-            else f"{len(self._artifacts)} recent artifact(s) in {workspace.title()}. "
-            "Open a conversation to see its own artifacts."
+            else f"{len(self._artifacts)} recent artifact(s) in {workspace.title()}. Open a conversation to see its own artifacts."
         )
         if self._artifacts:
             self.artifacts_list.setCurrentRow(0)
@@ -158,7 +156,8 @@ class ArtifactsView(QWidget):
         ]
         if a.get("path"):
             meta_bits.append(f"file: {a['path']}")
-        meta = a.get("meta") if isinstance(a.get("meta"), dict) else {}
+        raw_meta = a.get("meta")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         if meta.get("exit_code") is not None:
             meta_bits.append(f"exit code: {meta['exit_code']}")
         if meta.get("operation"):

@@ -1,4 +1,5 @@
 """Reviewed memory entries and per-profile MEMORY.md file synchronization."""
+
 from __future__ import annotations
 
 import time
@@ -7,16 +8,23 @@ import uuid
 from ..contracts import CODING, PERSONAL, WORKSPACES, MemoryEntry
 from ..paths import _atomic_write
 from .common import MEMORY_DELIMITER
+from .context import ServiceContext
 
 
-class MemoryMixin:
+class MemoryMixin(ServiceContext):
     def propose_memory(self, workspace: str, content: str, reason: str = "", *, shared: bool = False, source: str = "") -> MemoryEntry:
         content = " ".join((content or "").split()).replace("§", "").strip()
         if not content:
             raise ValueError("Memory content is empty.")
         entry = MemoryEntry(
-            id=f"mem-{uuid.uuid4().hex[:12]}", workspace=workspace, content=content, reason=reason.strip(),
-            source=source, shared=bool(shared and workspace == PERSONAL), status="pending", created_at=time.time(),
+            id=f"mem-{uuid.uuid4().hex[:12]}",
+            workspace=workspace,
+            content=content,
+            reason=reason.strip(),
+            source=source,
+            shared=bool(shared and workspace == PERSONAL),
+            status="pending",
+            created_at=time.time(),
         )
         self.store.add_memory(entry)
         return entry
@@ -69,11 +77,13 @@ class MemoryMixin:
         seen: set[str] = set()
         for e in self.store.list_memory(workspace=workspace, statuses=["approved"]):
             if e.content not in seen:
-                out.append(e.content); seen.add(e.content)
+                out.append(e.content)
+                seen.add(e.content)
         if workspace == CODING and self.settings.get("memory_shared_with_coding", False):
             for e in self.store.list_memory(workspace=PERSONAL, statuses=["approved"]):
                 if e.shared and e.content not in seen:
-                    out.append(e.content); seen.add(e.content)
+                    out.append(e.content)
+                    seen.add(e.content)
         return out
 
     def _sync_memory_files(self) -> None:

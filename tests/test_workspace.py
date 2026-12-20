@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -103,7 +102,7 @@ def test_detect_project_invalid_package_json_is_tolerated(tmp_path):
 def test_detect_project_rust_and_mixed_toolchains(tmp_path):
     rust = tmp_path / "rusty"
     rust.mkdir()
-    (rust / "Cargo.toml").write_text("[package]\nname = \"x\"\n", encoding="utf-8")
+    (rust / "Cargo.toml").write_text('[package]\nname = "x"\n', encoding="utf-8")
     profile = detect_project(rust)
     assert profile.toolchains == ["Rust"] and profile.checks == ["test", "build", "lint"] and profile.markers == ["Cargo.toml"]
 

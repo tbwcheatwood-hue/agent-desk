@@ -1,4 +1,5 @@
 """Main window: rail, conversation + tabs, inspector, composer, and run orchestration."""
+
 from __future__ import annotations
 
 import os
@@ -6,25 +7,18 @@ import time
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QDesktopServices, QKeyEvent, QTextCursor
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
-    QSplitter,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -40,39 +34,38 @@ from .dialogs import (
     SchedulesDialog,
     SetupDialog,
     SkillsDialog,
-    _mono_edit,
-    _scroll,
 )
-from .theme import PALETTE, badge_style, mono_font
-from .widgets import Badge, Dot, EmptyState, FunctionWorker, LogoMark, MessageBubble, SectionLabel, clear_layout
+from .theme import PALETTE
 from .views import ArtifactsView, ChangesView, ComposerEdit, ConversationView, InspectorView, TimelineView
+from .widgets import FunctionWorker, LogoMark, MessageBubble, SectionLabel, clear_layout
 
+__all__ = ["EXTRA_QSS", "RunWorker", "ComposerEdit", "MainWindow"]
 
 EXTRA_QSS = f"""
-QFrame#centerPane {{ background: {PALETTE['ink']}; }}
-QTabWidget#centerTabs::pane {{ background: {PALETTE['ink']}; border: none; }}
-QTabWidget#centerTabs > QTabBar {{ background: {PALETTE['ink']}; padding-left: 14px; border-bottom: 1px solid {PALETTE['border_soft']}; }}
-QLabel#railFooter {{ color: {PALETTE['faint']}; font-size: 10px; }}
-QLabel#composerHint {{ color: {PALETTE['faint']}; font-size: 10px; }}
-QLabel#tabHint {{ color: {PALETTE['muted']}; font-size: 11px; }}
-QPushButton#convItem {{ background: transparent; border: none; border-radius: 8px; color: {PALETTE['text_2']}; text-align: left; padding: 7px 9px; font-weight: 500; font-size: 12px; }}
-QPushButton#convItem:hover {{ background: {PALETTE['panel_2']}; color: {PALETTE['text']}; }}
-QPushButton#convItem:checked {{ background: {PALETTE['panel_2']}; color: {PALETTE['text']}; border-left: 2px solid {PALETTE['copper']}; }}
-QPushButton#convItem:disabled {{ color: {PALETTE['faint']}; }}
-QFrame#tabToolbar {{ background: {PALETTE['ink_2']}; border-bottom: 1px solid {PALETTE['border_soft']}; }}
-QFrame#eventCard {{ background: {PALETTE['panel']}; border: 1px solid {PALETTE['border_soft']}; border-left: 3px solid {PALETTE['border']}; border-radius: 8px; }}
-QFrame#eventCard[kind="approval"] {{ border-left-color: {PALETTE['amber']}; }}
-QFrame#eventCard[kind="good"] {{ border-left-color: {PALETTE['green']}; }}
-QFrame#eventCard[kind="bad"] {{ border-left-color: {PALETTE['red']}; }}
-QFrame#eventCard[kind="active"] {{ border-left-color: {PALETTE['copper']}; }}
-QLabel#pendingApprovalBanner {{ background: {PALETTE['amber_soft']}; color: {PALETTE['amber']}; border: 1px solid {PALETTE['amber']}55; border-radius: 8px; padding: 7px 10px; font-weight: 700; font-size: 11px; }}
+QFrame#centerPane {{ background: {PALETTE["ink"]}; }}
+QTabWidget#centerTabs::pane {{ background: {PALETTE["ink"]}; border: none; }}
+QTabWidget#centerTabs > QTabBar {{ background: {PALETTE["ink"]}; padding-left: 14px; border-bottom: 1px solid {PALETTE["border_soft"]}; }}
+QLabel#railFooter {{ color: {PALETTE["faint"]}; font-size: 10px; }}
+QLabel#composerHint {{ color: {PALETTE["faint"]}; font-size: 10px; }}
+QLabel#tabHint {{ color: {PALETTE["muted"]}; font-size: 11px; }}
+QPushButton#convItem {{ background: transparent; border: none; border-radius: 8px; color: {PALETTE["text_2"]}; text-align: left; padding: 7px 9px; font-weight: 500; font-size: 12px; }}
+QPushButton#convItem:hover {{ background: {PALETTE["panel_2"]}; color: {PALETTE["text"]}; }}
+QPushButton#convItem:checked {{ background: {PALETTE["panel_2"]}; color: {PALETTE["text"]}; border-left: 2px solid {PALETTE["copper"]}; }}
+QPushButton#convItem:disabled {{ color: {PALETTE["faint"]}; }}
+QFrame#tabToolbar {{ background: {PALETTE["ink_2"]}; border-bottom: 1px solid {PALETTE["border_soft"]}; }}
+QFrame#eventCard {{ background: {PALETTE["panel"]}; border: 1px solid {PALETTE["border_soft"]}; border-left: 3px solid {PALETTE["border"]}; border-radius: 8px; }}
+QFrame#eventCard[kind="approval"] {{ border-left-color: {PALETTE["amber"]}; }}
+QFrame#eventCard[kind="good"] {{ border-left-color: {PALETTE["green"]}; }}
+QFrame#eventCard[kind="bad"] {{ border-left-color: {PALETTE["red"]}; }}
+QFrame#eventCard[kind="active"] {{ border-left-color: {PALETTE["copper"]}; }}
+QLabel#pendingApprovalBanner {{ background: {PALETTE["amber_soft"]}; color: {PALETTE["amber"]}; border: 1px solid {PALETTE["amber"]}55; border-radius: 8px; padding: 7px 10px; font-weight: 700; font-size: 11px; }}
 """
 
 
 class RunWorker(QThread):
     """Runs one real Hermes run on a background thread and relays events."""
 
-    event = Signal(object)
+    event: Any = Signal(object)  # type: ignore[assignment]
     delta = Signal(str)
     approval = Signal(object)
     done = Signal(dict)
@@ -88,15 +81,17 @@ class RunWorker(QThread):
     def run(self) -> None:  # noqa: D401
         try:
             result = self.service.start_run(
-                self.workspace, self.session_id, self.text,
-                on_event=self.event.emit, on_delta=self.delta.emit, approval_precheck=self.approval.emit,
+                self.workspace,
+                self.session_id,
+                self.text,
+                on_event=self.event.emit,
+                on_delta=self.delta.emit,
+                approval_precheck=self.approval.emit,
             )
         except Exception as exc:  # noqa: BLE001 - surfaced in the conversation
             self.failed.emit(f"{type(exc).__name__}: {exc}")
             return
         self.done.emit(result or {})
-
-
 
 
 class MainWindow(QMainWindow):
@@ -246,11 +241,13 @@ class MainWindow(QMainWindow):
             b.setObjectName("segment")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip({
-                "ask": "Ask — read-only. Inspect files and answer. No writes, patches, builds, or tests.",
-                "plan": "Plan — read-only. Inspect and produce an implementation plan. No writes or checks.",
-                "build": "Build — preview diffs, approve every Bridge call, apply patch, run only approved named checks.",
-            }[mode])
+            b.setToolTip(
+                {
+                    "ask": "Ask — read-only. Inspect files and answer. No writes, patches, builds, or tests.",
+                    "plan": "Plan — read-only. Inspect and produce an implementation plan. No writes or checks.",
+                    "build": "Build — preview diffs, approve every Bridge call, apply patch, run only approved named checks.",
+                }[mode]
+            )
             b.clicked.connect(lambda checked=False, m=mode: self._mode_clicked(m))
             self.mode_buttons[mode] = b
             sl.addWidget(b)
@@ -281,9 +278,7 @@ class MainWindow(QMainWindow):
         return center
 
     def _build_conversation_tab(self) -> QWidget:
-        self.conversation_view = ConversationView(
-            self._send_current, self._stop_run, self._send_suggestion, self._open_setup
-        )
+        self.conversation_view = ConversationView(self._send_current, self._stop_run, self._send_suggestion, self._open_setup)
         self.chat_scroll = self.conversation_view.chat_scroll
         self.msg_host = self.conversation_view.msg_host
         self.msg_layout = self.conversation_view.msg_layout
@@ -314,9 +309,7 @@ class MainWindow(QMainWindow):
         return self.changes_view
 
     def _build_artifacts_tab(self) -> QWidget:
-        self.artifacts_view = ArtifactsView(
-            self._refresh_artifacts, self._select_artifact, self._open_artifact_file, self._export_artifact
-        )
+        self.artifacts_view = ArtifactsView(self._refresh_artifacts, self._select_artifact, self._open_artifact_file, self._export_artifact)
         self.artifacts_hint = self.artifacts_view.artifacts_hint
         self.artifacts_list = self.artifacts_view.artifacts_list
         self.artifact_title = self.artifacts_view.artifact_title
@@ -424,7 +417,8 @@ class MainWindow(QMainWindow):
             b.setEnabled(not self.running)
         self._load_provider_controls()
         self.composer.setPlaceholderText(
-            "Message Hermes in Personal…" if self.workspace == PERSONAL
+            "Message Hermes in Personal…"
+            if self.workspace == PERSONAL
             else {
                 "ask": "Ask about the approved project (read-only)…",
                 "plan": "Describe what you want planned (read-only)…",
@@ -432,14 +426,21 @@ class MainWindow(QMainWindow):
             }.get(scope.mode, "Message Hermes in Coding…")
         )
         self.empty_state.update_state(
-            self.workspace, scope.mode, has_project=bool(scope.project_root),
-            project_name=scope.project_name or "", runtime_live=any(c.ok for c in self._last_checks.get(self.workspace, []) if c.service == "hermes"),
+            self.workspace,
+            scope.mode,
+            has_project=bool(scope.project_root),
+            project_name=scope.project_name or "",
+            runtime_live=any(c.ok for c in self._last_checks.get(self.workspace, []) if c.service == "hermes"),
         )
         self._refresh_inspector()
 
     def _request_workspace(self, workspace: str) -> None:
         if self.running:
-            QMessageBox.information(self, "Agent Desk", "A run is active. Stop it or let it finish before switching workspaces. Workspace boundaries stay enforced.")
+            QMessageBox.information(
+                self,
+                "Agent Desk",
+                "A run is active. Stop it or let it finish before switching workspaces. Workspace boundaries stay enforced.",
+            )
             self._apply_state()
             return
         if workspace == self.workspace:
@@ -524,9 +525,13 @@ class MainWindow(QMainWindow):
         model = self.model_combo.currentText().strip()
         if model:
             self.service.select_provider(ws, pid, model)
-            self.run_status_label.setText(f"Provider for {ws.title()} set to {PROVIDER_LABELS.get(pid, pid)} · {model}. Existing conversations stay in this workspace.")
+            self.run_status_label.setText(
+                f"Provider for {ws.title()} set to {PROVIDER_LABELS.get(pid, pid)} · {model}. Existing conversations stay in this workspace."
+            )
         if not route or not route.configured:
-            self.run_status_label.setText(f"{PROVIDER_LABELS.get(pid, pid)} is not configured. Open Setup → Keys & providers. There is no silent fallback.")
+            self.run_status_label.setText(
+                f"{PROVIDER_LABELS.get(pid, pid)} is not configured. Open Setup → Keys & providers. There is no silent fallback."
+            )
         self._refresh_inspector()
 
     def _model_changed(self, text: str) -> None:
@@ -538,7 +543,9 @@ class MainWindow(QMainWindow):
         if self.service.settings.model(ws) == text:
             return
         self.service.select_provider(ws, pid, text)
-        self.run_status_label.setText(f"Model for {ws.title()} set to {text}. This does not import any conversation from another model or workspace.")
+        self.run_status_label.setText(
+            f"Model for {ws.title()} set to {text}. This does not import any conversation from another model or workspace."
+        )
         self._refresh_inspector()
 
     # ------------------------------------------------------------------ conversations
@@ -605,9 +612,7 @@ class MainWindow(QMainWindow):
             return
         scope = self._scope()
         sid = self.session_by_workspace.get(self.workspace)
-        self.conversation_view.render(
-            self.workspace, scope, sid, self.service, self._last_checks.get(self.workspace, [])
-        )
+        self.conversation_view.render(self.workspace, scope, sid, self.service, self._last_checks.get(self.workspace, []))
         self.empty_state = self.conversation_view.empty_state
         self._loaded_messages_for = sid
 
@@ -633,7 +638,8 @@ class MainWindow(QMainWindow):
         scope = self._scope()
         if self.workspace == CODING and not scope.project_root:
             answer = QMessageBox.question(
-                self, "No approved project yet",
+                self,
+                "No approved project yet",
                 "No project is approved for Coding, so Hermes has no repository or Bridge tools. Send this message anyway, or open Setup to approve one project first?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
@@ -705,7 +711,9 @@ class MainWindow(QMainWindow):
         dlg.show()
         dlg.raise_()
         dlg.activateWindow()
-        self.pending_banner.setText(f"Approval needed: {req.tool} — review the exact action in the dialog. Run {str(req.run_id)[-8:]} is waiting.")
+        self.pending_banner.setText(
+            f"Approval needed: {req.tool} — review the exact action in the dialog. Run {str(req.run_id)[-8:]} is waiting."
+        )
         self.pending_banner.setVisible(True)
         QApplication.alert(self)
         if self._live_bubble is not None:
@@ -799,7 +807,8 @@ class MainWindow(QMainWindow):
                 "completed": "Run completed by Hermes. Artifacts and timeline are refreshed.",
                 "cancelled": "Run cancelled. No further tool calls will run.",
                 "failed": f"Run failed: {run.get('error') or 'Hermes reported a failure.'}",
-            }.get(status, f"Run ended: {status}.") + " Press New for a fresh conversation."
+            }.get(status, f"Run ended: {status}.")
+            + " Press New for a fresh conversation."
         )
         for dlg in list(self._approval_dialogs.values()):
             dlg.run_over()
@@ -832,7 +841,8 @@ class MainWindow(QMainWindow):
         sid = self.session_by_workspace.get(self.workspace)
         latest = self.service.store.latest_run(sid) if sid else None
         pending = [
-            a for a in self.service.store.list_approvals(workspace=self.workspace, pending_only=True)
+            a
+            for a in self.service.store.list_approvals(workspace=self.workspace, pending_only=True)
             if latest is None or a.run_id == latest.get("id")
         ]
         checks = self._last_checks.get(self.workspace, [])
@@ -864,7 +874,8 @@ class MainWindow(QMainWindow):
 
     def _undo_change(self, change_id: str, change: dict[str, Any]) -> None:
         answer = QMessageBox.question(
-            self, "Undo patch",
+            self,
+            "Undo patch",
             f"Ask Tim's MCP Bridge to undo patch {str(change.get('patch_id') or '')[:12]} on {', '.join(change.get('files') or ['the project'])}?\n\nThis is a real write, outside the agent loop and without a Hermes approval step; only available in Build mode.",
         )
         if answer != QMessageBox.StandardButton.Yes:
@@ -910,14 +921,19 @@ class MainWindow(QMainWindow):
         target = export_dir / f"{safe}-{str(a.get('id') or 'artifact')[:40]}.md"
         title = str(a.get("title") or "Artifact")
         body = [
-            f"# {title}", "",
+            f"# {title}",
+            "",
             f"- workspace: {a.get('workspace')}",
             f"- kind: {a.get('kind')}",
             f"- verified: {'yes — real successful check' if a.get('verified') else 'no'}",
             f"- run: {a.get('run_id')}",
             f"- created: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(a.get('created_at') or time.time()))}",
-            f"- file: {a.get('path') or '—'}", "",
-            "## Content", "", str(a.get("content") or "(no inline content; see file path above)"), "",
+            f"- file: {a.get('path') or '—'}",
+            "",
+            "## Content",
+            "",
+            str(a.get("content") or "(no inline content; see file path above)"),
+            "",
         ]
         target.write_text("\n".join(body), encoding="utf-8")
         QMessageBox.information(self, "Artifact exported", f"Saved a copy to:\n{target}")
@@ -963,7 +979,11 @@ class MainWindow(QMainWindow):
             return
         sid = self._current_session()
         if not sid:
-            QMessageBox.information(self, "Agent Desk", "Start or open a conversation first. Handoff builds a reviewable brief from the current conversation only.")
+            QMessageBox.information(
+                self,
+                "Agent Desk",
+                "Start or open a conversation first. Handoff builds a reviewable brief from the current conversation only.",
+            )
             return
         target = CODING if self.workspace == PERSONAL else PERSONAL
 
@@ -984,7 +1004,9 @@ class MainWindow(QMainWindow):
         self._refresh_changes()
         self._refresh_artifacts()
         self.tabs.setCurrentIndex(0)
-        self.run_status_label.setText(f"Handoff saved. You are now viewing the new {target.title()} conversation ({handoff.target_conversation_id[-10:]}). Review it, then send when ready.")
+        self.run_status_label.setText(
+            f"Handoff saved. You are now viewing the new {target.title()} conversation ({handoff.target_conversation_id[-10:]}). Review it, then send when ready."
+        )
 
     # ------------------------------------------------------------------ events / close
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
@@ -1002,7 +1024,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         if self.running and self._active_run_id:
             answer = QMessageBox.question(
-                self, "Run still active", "A run is still active. Stop it and quit Agent Desk?",
+                self,
+                "Run still active",
+                "A run is still active. Stop it and quit Agent Desk?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:

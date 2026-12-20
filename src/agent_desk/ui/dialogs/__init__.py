@@ -1,4 +1,5 @@
 """Agent Desk dialogs package. Re-exports all dialog classes and shared helpers."""
+
 from __future__ import annotations
 
 from .approval import ApprovalDialog

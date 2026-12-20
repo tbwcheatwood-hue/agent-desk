@@ -4,6 +4,7 @@ Credentials are never mixed: Borg uses the local gateway key, LM Studio /
 Ollama use their own local endpoints, and OpenAI API uses an API key with its
 own billing. There is no silent fallback from one provider to another.
 """
+
 from __future__ import annotations
 
 import os
@@ -33,8 +34,14 @@ def _embedding_model(model_id: str) -> bool:
 
 def _worker_from_headers(headers: httpx.Headers) -> str:
     for name in (
-        "x-borg-worker", "x-borg-node", "x-borg-route", "x-worker-id", "x-served-by",
-        "x-backend-node", "x-lm-swarm-worker", "x-route-worker",
+        "x-borg-worker",
+        "x-borg-node",
+        "x-borg-route",
+        "x-worker-id",
+        "x-served-by",
+        "x-backend-node",
+        "x-lm-swarm-worker",
+        "x-route-worker",
     ):
         value = headers.get(name)
         if value:
@@ -104,20 +111,36 @@ class ProviderRegistry:
         openai = "https://api.openai.com/v1"
         return {
             "borg": ProviderRoute(
-                id="borg", label=PROVIDER_LABELS["borg"], kind="local_gateway", base_url=borg,
-                configured=bool(self.borg_key()[0]), key_source=self.borg_key()[1],
+                id="borg",
+                label=PROVIDER_LABELS["borg"],
+                kind="local_gateway",
+                base_url=borg,
+                configured=bool(self.borg_key()[0]),
+                key_source=self.borg_key()[1],
             ),
             "lmstudio": ProviderRoute(
-                id="lmstudio", label=PROVIDER_LABELS["lmstudio"], kind="local", base_url=lm,
-                configured=True, key_source="no key required (loopback)",
+                id="lmstudio",
+                label=PROVIDER_LABELS["lmstudio"],
+                kind="local",
+                base_url=lm,
+                configured=True,
+                key_source="no key required (loopback)",
             ),
             "ollama": ProviderRoute(
-                id="ollama", label=PROVIDER_LABELS["ollama"], kind="local", base_url=ollama,
-                configured=True, key_source="no key required (loopback)",
+                id="ollama",
+                label=PROVIDER_LABELS["ollama"],
+                kind="local",
+                base_url=ollama,
+                configured=True,
+                key_source="no key required (loopback)",
             ),
             "openai": ProviderRoute(
-                id="openai", label=PROVIDER_LABELS["openai"], kind="cloud", base_url=openai,
-                configured=bool(self.openai_key(workspace)[0]), key_source=self.openai_key(workspace)[1],
+                id="openai",
+                label=PROVIDER_LABELS["openai"],
+                kind="cloud",
+                base_url=openai,
+                configured=bool(self.openai_key(workspace)[0]),
+                key_source=self.openai_key(workspace)[1],
                 cloud=True,
             ),
         }
@@ -165,8 +188,13 @@ class ProviderRegistry:
         return headers, ""
 
     def test_provider(
-        self, provider_id: str, workspace: str, model: str | None = None,
-        *, completion: bool = True, completion_timeout: float = 45.0,
+        self,
+        provider_id: str,
+        workspace: str,
+        model: str | None = None,
+        *,
+        completion: bool = True,
+        completion_timeout: float = 45.0,
     ) -> ProviderRoute:
         base = self._specs_override_credentials(workspace, provider_id)
         route = ProviderRoute(**base.to_dict())
@@ -202,7 +230,8 @@ class ProviderRegistry:
                 return route
             data = resp.json()
             models = [
-                str(m.get("id")) for m in (data.get("data") or [])
+                str(m.get("id"))
+                for m in (data.get("data") or [])
                 if isinstance(m, dict) and m.get("id") and not _embedding_model(str(m.get("id")))
             ]
             route.models = sorted(dict.fromkeys(models))
@@ -292,8 +321,15 @@ class ProviderRegistry:
         self._cache.setdefault(workspace, {})[route.id] = route
 
     def chat(
-        self, workspace: str, provider_id: str, model: str, messages: list[dict[str, str]],
-        *, max_tokens: int = 400, temperature: float = 0.2, timeout: float = 60.0,
+        self,
+        workspace: str,
+        provider_id: str,
+        model: str,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 400,
+        temperature: float = 0.2,
+        timeout: float = 60.0,
     ) -> dict[str, Any]:
         """Real chat completion through the exact selected provider endpoint."""
         route = self._base_specs(workspace).get(provider_id)
@@ -348,18 +384,27 @@ def hermes_check(client: Any, workspace: str) -> ServiceCheck:
         latency = round((time.perf_counter() - t0) * 1000, 1)
         if not isinstance(data, dict) or "features" not in data:
             return ServiceCheck(
-                service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="failed",
+                service="hermes",
+                label=f"Hermes runtime ({workspace})",
+                ok=False,
+                state="failed",
                 detail="Hermes answered, but /v1/capabilities did not match the documented contract.",
-                checked_at=time.time(), latency_ms=latency,
+                checked_at=time.time(),
+                latency_ms=latency,
             )
         feats = data.get("features") or {}
         needed = ("run_submission", "run_events_sse", "run_status", "run_stop")
         missing = [n for n in needed if not feats.get(n)]
         if missing:
             return ServiceCheck(
-                service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="unavailable",
+                service="hermes",
+                label=f"Hermes runtime ({workspace})",
+                ok=False,
+                state="unavailable",
                 detail="Hermes is live, but the installed runtime lacks: " + ", ".join(missing),
-                checked_at=time.time(), latency_ms=latency, data=data,
+                checked_at=time.time(),
+                latency_ms=latency,
+                data=data,
             )
         endpoints = data.get("endpoints") or {}
         if isinstance(endpoints, dict):
@@ -382,11 +427,20 @@ def hermes_check(client: Any, workspace: str) -> ServiceCheck:
             ),
             checked_at=time.time(),
             latency_ms=latency,
-            data={"capabilities": data, "workspace": workspace, "base_url": client.base_url, "approval_advertised": approval_ok, "jobs_advertised": jobs_ok},
+            data={
+                "capabilities": data,
+                "workspace": workspace,
+                "base_url": client.base_url,
+                "approval_advertised": approval_ok,
+                "jobs_advertised": jobs_ok,
+            },
         )
     except Exception as exc:  # noqa: BLE001 - shown as an honest failed check
         return ServiceCheck(
-            service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="failed",
+            service="hermes",
+            label=f"Hermes runtime ({workspace})",
+            ok=False,
+            state="failed",
             detail=f"Hermes check failed: {type(exc).__name__}: {exc}",
             checked_at=time.time(),
         )

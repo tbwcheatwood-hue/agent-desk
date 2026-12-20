@@ -1,9 +1,11 @@
 """Changes view: diffs proposed and applied through Tim's MCP Bridge."""
+
 from __future__ import annotations
 
 import time
 from typing import Any, Callable
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -45,7 +47,7 @@ class ChangesView(QWidget):
         self.changes_layout.setSpacing(12)
         lay.addWidget(_scroll(self.changes_host), 1)
 
-    def render(
+    def render(  # type: ignore[override]
         self,
         changes: list[dict[str, Any]],
         workspace: str,

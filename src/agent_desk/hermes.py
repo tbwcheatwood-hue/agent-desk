@@ -3,6 +3,7 @@
 Uses Hermes's documented API server surface only. No terminal scraping.
 Capabilities are feature-detected from /v1/capabilities.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,9 +23,6 @@ import yaml
 
 from .bridge import bridge_env
 from .contracts import (
-    CODING,
-    PERSONAL,
-    ApprovalRequest,
     RunEvent,
     ServiceCheck,
     WorkspaceScope,
@@ -87,7 +85,16 @@ class HermesClient:
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
 
-    def _request(self, method: str, path: str, *, json_body: Any = None, params: dict[str, Any] | None = None, timeout: float | None = None, headers: dict[str, str] | None = None) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Any = None,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         h = self.headers.copy()
         if headers:
             h.update(headers)
@@ -116,24 +123,35 @@ class HermesClient:
 
     def toolsets(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/v1/toolsets")
-        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])  # type: ignore[return-value]
 
     def skills(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/v1/skills")
-        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])  # type: ignore[return-value]
 
     def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
         data = self._request("GET", "/api/sessions", params={"limit": limit})
-        return data.get("data") if isinstance(data, dict) else []
+        return data.get("data") if isinstance(data, dict) else []  # type: ignore[return-value]
 
     def session_messages(self, session_id: str, *, include_compacted: bool = False) -> list[dict[str, Any]]:
-        data = self._request("GET", f"/api/sessions/{session_id}/messages", params={"include_compacted": "true" if include_compacted else "false"})
-        return data.get("data") if isinstance(data, dict) else []
+        data = self._request(
+            "GET", f"/api/sessions/{session_id}/messages", params={"include_compacted": "true" if include_compacted else "false"}
+        )
+        return data.get("data") if isinstance(data, dict) else []  # type: ignore[return-value]
 
     def patch_session(self, session_id: str, title: str) -> Any:
         return self._request("PATCH", f"/api/sessions/{session_id}", json_body={"title": title[:120]})
 
-    def submit_run(self, *, input_text: str, session_id: str, model: str, provider: str, instructions: str | None = None, idempotency_key: str | None = None) -> dict[str, Any]:
+    def submit_run(
+        self,
+        *,
+        input_text: str,
+        session_id: str,
+        model: str,
+        provider: str,
+        instructions: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "input": input_text,
             "session_id": session_id,
@@ -151,7 +169,9 @@ class HermesClient:
     def stop_run(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/v1/runs/{run_id}/stop", json_body={}, timeout=10.0)
 
-    def respond_approval(self, run_id: str, choice: str, *, request_id: str = "", execution_generation: int | None = None) -> dict[str, Any]:
+    def respond_approval(
+        self, run_id: str, choice: str, *, request_id: str = "", execution_generation: int | None = None
+    ) -> dict[str, Any]:
         if execution_generation is not None:
             body: dict[str, Any] = {"request_id": request_id, "execution_generation": int(execution_generation), "choice": choice}
         else:
@@ -192,39 +212,45 @@ class HermesClient:
     # -- jobs (Hermes scheduler) ----------------------------------------------------
     def list_jobs(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/api/jobs", params={"include_disabled": "true"})
-        return data.get("jobs") if isinstance(data, dict) else []
+        return data.get("jobs") if isinstance(data, dict) else []  # type: ignore[return-value]
 
     def get_job(self, job_id: str) -> dict[str, Any]:
         data = self._request("GET", f"/api/jobs/{job_id}")
-        return data.get("job") if isinstance(data, dict) else {}
+        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
 
-    def create_job(self, *, name: str, prompt: str, schedule: str, timezone: str, deliver: str = "local", repeat: int | None = None) -> dict[str, Any]:
+    def create_job(
+        self, *, name: str, prompt: str, schedule: str, timezone: str, deliver: str = "local", repeat: int | None = None
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {
-            "name": name, "prompt": prompt, "schedule": schedule, "timezone": timezone, "deliver": deliver,
+            "name": name,
+            "prompt": prompt,
+            "schedule": schedule,
+            "timezone": timezone,
+            "deliver": deliver,
         }
         if repeat is not None:
             body["repeat"] = int(repeat)
         data = self._request("POST", "/api/jobs", json_body=body)
-        return data.get("job") if isinstance(data, dict) else {}
+        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
 
     def update_job(self, job_id: str, **fields: Any) -> dict[str, Any]:
         data = self._request("PATCH", f"/api/jobs/{job_id}", json_body=fields)
-        return data.get("job") if isinstance(data, dict) else {}
+        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
 
     def delete_job(self, job_id: str) -> Any:
         return self._request("DELETE", f"/api/jobs/{job_id}")
 
     def pause_job(self, job_id: str) -> dict[str, Any]:
         data = self._request("POST", f"/api/jobs/{job_id}/pause", json_body={})
-        return data.get("job") if isinstance(data, dict) else {}
+        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
 
     def resume_job(self, job_id: str) -> dict[str, Any]:
         data = self._request("POST", f"/api/jobs/{job_id}/resume", json_body={})
-        return data.get("job") if isinstance(data, dict) else {}
+        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
 
     def run_job(self, job_id: str) -> dict[str, Any]:
         data = self._request("POST", f"/api/jobs/{job_id}/run", json_body={})
-        return data.get("job") if isinstance(data, dict) else {}
+        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
 
 
 def _norm_failed(raw: dict[str, Any]) -> str:
@@ -240,7 +266,7 @@ def normalize_hermes_event(raw: dict[str, Any], *, run_id: str, session_id: str,
     name = str(raw.get("event") or raw.get("type") or "")
     ts = float(raw.get("timestamp") or time.time())
     seq = int(raw.get("seq") or 0)
-    base = dict(run_id=run_id, session_id=session_id, workspace=workspace, timestamp=ts, seq=seq)
+    base: dict[str, Any] = dict(run_id=run_id, session_id=session_id, workspace=workspace, timestamp=ts, seq=seq)
     if name in ("message.delta", "reasoning.available"):
         if name == "message.delta":
             return RunEvent(kind="message_delta", summary=str(raw.get("delta") or ""), data={"delta": str(raw.get("delta") or "")}, **base)
@@ -248,18 +274,34 @@ def normalize_hermes_event(raw: dict[str, Any], *, run_id: str, session_id: str,
     if name == "message.interim":
         return RunEvent(kind="commentary", summary=str(raw.get("text") or ""), data=raw, **base)
     if name in ("run.queued", "run.started", "run.running", "run.submitted"):
-        return RunEvent(kind="running", summary="Hermes accepted the run." if name != "run.running" else "Hermes is running the goal.", data=raw, **base)
+        return RunEvent(
+            kind="running", summary="Hermes accepted the run." if name != "run.running" else "Hermes is running the goal.", data=raw, **base
+        )
     if name == "tool.started":
         tool = str(raw.get("tool") or "tool")
         preview = str(raw.get("preview") or "")
-        return RunEvent(kind="tool_proposed", tool=tool, tool_call_id=str(raw.get("tool_call_id") or ""), summary=preview or f"{tool} proposed", data=raw, **base)
+        return RunEvent(
+            kind="tool_proposed",
+            tool=tool,
+            tool_call_id=str(raw.get("tool_call_id") or ""),
+            summary=preview or f"{tool} proposed",
+            data=raw,
+            **base,
+        )
     if name == "tool.completed":
         tool = str(raw.get("tool") or "tool")
         is_error = bool(raw.get("error"))
         preview = str(raw.get("preview") or "")
         dur = raw.get("duration")
         summary = preview or (f"{tool} failed after {dur}s" if is_error else f"{tool} completed in {dur}s")
-        return RunEvent(kind="tool_failed" if is_error else "tool_completed", tool=tool, tool_call_id=str(raw.get("tool_call_id") or ""), summary=summary, data=raw, **base)
+        return RunEvent(
+            kind="tool_failed" if is_error else "tool_completed",
+            tool=tool,
+            tool_call_id=str(raw.get("tool_call_id") or ""),
+            summary=summary,
+            data=raw,
+            **base,
+        )
     if name == "approval.request":
         action = str(raw.get("command") or raw.get("action") or "")
         desc = str(raw.get("description") or "")
@@ -329,9 +371,29 @@ class HermesGatewayManager:
         model = self.settings.model(workspace)
         profile_home = self.paths.profile_home(workspace)
         disabled = [
-            "web", "browser", "terminal", "file", "code_execution", "vision", "video", "image_gen",
-            "video_gen", "x_search", "tts", "stt", "skills", "kanban", "memory", "session_search",
-            "connections", "clarify", "delegation", "cronjob", "computer_use", "a2a", "mobile_device",
+            "web",
+            "browser",
+            "terminal",
+            "file",
+            "code_execution",
+            "vision",
+            "video",
+            "image_gen",
+            "video_gen",
+            "x_search",
+            "tts",
+            "stt",
+            "skills",
+            "kanban",
+            "memory",
+            "session_search",
+            "connections",
+            "clarify",
+            "delegation",
+            "cronjob",
+            "computer_use",
+            "a2a",
+            "mobile_device",
         ]
         config: dict[str, Any] = {
             "model": {
@@ -402,7 +464,11 @@ class HermesGatewayManager:
             updates["BORG_GATEWAY_KEY"] = borg_key
         write_env_file(env_path, {**env, **{k: v for k, v in updates.items() if v is not None}})
         fingerprint = hashlib.sha256(
-            (config_text + json.dumps({k: v for k, v in updates.items()}, sort_keys=True) + read_env_file(env_path).get("OPENAI_API_KEY", "")).encode()
+            (
+                config_text
+                + json.dumps({k: v for k, v in updates.items()}, sort_keys=True)
+                + read_env_file(env_path).get("OPENAI_API_KEY", "")
+            ).encode()
         ).hexdigest()
         self._secret_fingerprints[workspace] = fingerprint
         return fingerprint
@@ -413,13 +479,22 @@ class HermesGatewayManager:
             client = self.client(workspace)
             data = client.capabilities()
             return ServiceCheck(
-                service="hermes", label=f"Hermes runtime ({workspace})", ok=True, state="live",
-                detail=f"Hermes API server answered at http://127.0.0.1:{scope.port}.", checked_at=time.time(), data=data,
+                service="hermes",
+                label=f"Hermes runtime ({workspace})",
+                ok=True,
+                state="live",
+                detail=f"Hermes API server answered at http://127.0.0.1:{scope.port}.",
+                checked_at=time.time(),
+                data=data,
             )
         except Exception as exc:  # noqa: BLE001
             return ServiceCheck(
-                service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="unavailable",
-                detail=str(exc), checked_at=time.time(),
+                service="hermes",
+                label=f"Hermes runtime ({workspace})",
+                ok=False,
+                state="unavailable",
+                detail=str(exc),
+                checked_at=time.time(),
             )
 
     def _read_log_tail(self, workspace: str, limit: int = 1800) -> str:
@@ -490,7 +565,10 @@ class HermesGatewayManager:
         bin_path = self.hermes_bin()
         if not Path(bin_path).is_file():
             return ServiceCheck(
-                service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="unavailable",
+                service="hermes",
+                label=f"Hermes runtime ({workspace})",
+                ok=False,
+                state="unavailable",
                 detail=(
                     f"Hermes was not found at {bin_path}. Install Hermes Agent, or set the Hermes executable in Setup. "
                     "Agent Desk never substitutes a model for the agent runtime."
@@ -510,13 +588,23 @@ class HermesGatewayManager:
         try:
             log_fh = log_path.open("w", encoding="utf-8")
             proc = subprocess.Popen(
-                [bin_path, "gateway", "run"], cwd=str(home), env=env, stdin=subprocess.DEVNULL,
-                stdout=log_fh, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                [bin_path, "gateway", "run"],
+                cwd=str(home),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
             )
         except OSError as exc:
             return ServiceCheck(
-                service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="failed",
-                detail=f"Could not start Hermes: {exc}", checked_at=time.time(),
+                service="hermes",
+                label=f"Hermes runtime ({workspace})",
+                ok=False,
+                state="failed",
+                detail=f"Could not start Hermes: {exc}",
+                checked_at=time.time(),
             )
         self.procs[workspace] = proc
         self.log_handles[workspace] = log_fh
@@ -540,7 +628,10 @@ class HermesGatewayManager:
                 except OSError:
                     pass
                 return ServiceCheck(
-                    service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="failed",
+                    service="hermes",
+                    label=f"Hermes runtime ({workspace})",
+                    ok=False,
+                    state="failed",
                     detail=f"Hermes gateway exited with code {proc.returncode} during startup. {tail[-900:]}",
                     checked_at=time.time(),
                 )
@@ -550,9 +641,13 @@ class HermesGatewayManager:
                 self.signatures[workspace] = sig
                 _atomic_write(self.signature_path(workspace), sig, 0o600)
                 return ServiceCheck(
-                    service="hermes", label=f"Hermes runtime ({workspace})", ok=True, state="live",
+                    service="hermes",
+                    label=f"Hermes runtime ({workspace})",
+                    ok=True,
+                    state="live",
                     detail=f"Hermes gateway started on 127.0.0.1:{self.scope_provider(workspace).port}.",
-                    checked_at=time.time(), data=data,
+                    checked_at=time.time(),
+                    data=data,
                 )
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
@@ -560,7 +655,10 @@ class HermesGatewayManager:
         self.stop(workspace)
         tail = self._read_log_tail(workspace)
         return ServiceCheck(
-            service="hermes", label=f"Hermes runtime ({workspace})", ok=False, state="failed",
+            service="hermes",
+            label=f"Hermes runtime ({workspace})",
+            ok=False,
+            state="failed",
             detail=f"Hermes did not become ready within {timeout:.0f}s: {last_error}. {tail[-700:]}",
             checked_at=time.time(),
         )

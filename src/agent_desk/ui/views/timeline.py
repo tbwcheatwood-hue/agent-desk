@@ -1,4 +1,5 @@
 """Run Timeline view: real Hermes run events for the current conversation."""
+
 from __future__ import annotations
 
 import time
@@ -40,7 +41,7 @@ class TimelineView(QWidget):
         self.timeline_scroll = _scroll(self.timeline_host)
         lay.addWidget(self.timeline_scroll, 1)
 
-    def render(self, events: list[dict[str, Any]], workspace: str, has_session: bool) -> None:
+    def render(self, events: list[dict[str, Any]], workspace: str, has_session: bool) -> None:  # type: ignore[override]
         clear_layout(self.timeline_layout)
         self.timeline_hint.setText(
             f"{len(events)} event(s) from real Hermes runs in this {workspace.title()} conversation. "
@@ -107,7 +108,8 @@ class TimelineView(QWidget):
                 sub_bits.append(f"tool: {ev['tool']}")
             if ev.get("run_id"):
                 sub_bits.append(f"run: {str(ev['run_id'])[-10:]}")
-            data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+            raw_data = ev.get("data")
+            data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
             if kind == "approval_decided" and data.get("choice"):
                 sub_bits.append(f"choice: {data['choice']}")
             if data.get("error"):

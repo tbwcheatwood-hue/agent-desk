@@ -1,4 +1,5 @@
 """Artifact, change, and Bridge undo operations."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,9 +8,10 @@ from typing import Any
 from ..bridge import bridge_env, call_bridge_tool
 from ..contracts import CODING, RunEvent
 from ..workspace import ScopeError
+from .context import ServiceContext
 
 
-class ArtifactMixin:
+class ArtifactMixin(ServiceContext):
     def artifacts(self, workspace: str, session_id: str | None = None, run_id: str | None = None) -> list[dict[str, Any]]:
         return self.store.list_artifacts(workspace, conversation_id=session_id, run_id=run_id)
 
@@ -34,5 +36,15 @@ class ArtifactMixin:
         ok = bool(result.get("ok"))
         if ok:
             self.store.update_change(change_id, status="undone")
-            self.store.add_event(RunEvent(run_id=change["run_id"], session_id=change["session_id"], workspace=CODING, kind="change.reverted", tool="ide_patch_undo", summary="User undid patch via Tim's MCP Bridge.", data={"patch_id": change["patch_id"], "result": result}))
+            self.store.add_event(
+                RunEvent(
+                    run_id=change["run_id"],
+                    session_id=change["session_id"],
+                    workspace=CODING,
+                    kind="change.reverted",
+                    tool="ide_patch_undo",
+                    summary="User undid patch via Tim's MCP Bridge.",
+                    data={"patch_id": change["patch_id"], "result": result},
+                )
+            )
         return result

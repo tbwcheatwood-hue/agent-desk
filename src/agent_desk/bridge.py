@@ -1,4 +1,5 @@
 """Minimal local stdio MCP client for Tim's MCP Bridge + real handshake probes."""
+
 from __future__ import annotations
 
 import json
@@ -50,8 +51,16 @@ class MCPStdioClient:
         }
         clean_env.update(self.env)
         self.proc = subprocess.Popen(
-            [self.launcher], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", bufsize=1, env=clean_env, start_new_session=True,
+            [self.launcher],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=clean_env,
+            start_new_session=True,
         )
 
     def _send(self, payload: dict[str, Any]) -> None:
@@ -201,8 +210,13 @@ def write_allow_for(workspace_root: str | Path) -> list[str]:
 
 
 def bridge_env(
-    workspace_root: str, data_dir: str, *, readonly: bool, allowed_operations: list[str] | None = None,
-    ide_url: str = "http://127.0.0.1:8787", write_allow: list[str] | None = None,
+    workspace_root: str,
+    data_dir: str,
+    *,
+    readonly: bool,
+    allowed_operations: list[str] | None = None,
+    ide_url: str = "http://127.0.0.1:8787",
+    write_allow: list[str] | None = None,
 ) -> dict[str, str]:
     root = str(Path(workspace_root).resolve())
     if readonly:
@@ -228,8 +242,13 @@ def call_bridge_tool(launcher: str, env: dict[str, str], tool: str, arguments: d
 
 
 def probe_bridge(
-    launcher: str, workspace_root: str, data_dir: str, *, readonly: bool,
-    allowed_operations: list[str] | None = None, read_path: str | None = None,
+    launcher: str,
+    workspace_root: str,
+    data_dir: str,
+    *,
+    readonly: bool,
+    allowed_operations: list[str] | None = None,
+    read_path: str | None = None,
     test_denied_write: bool = True,
 ) -> ServiceCheck:
     """Real handshake, real read, and a denied write in the approved scope."""
@@ -237,8 +256,12 @@ def probe_bridge(
     root = Path(workspace_root).resolve()
     if not root.is_dir():
         return ServiceCheck(
-            service="bridge", label="Tim's MCP Bridge", ok=False, state="unavailable",
-            detail=f"Approved workspace does not exist: {root}", checked_at=time.time(),
+            service="bridge",
+            label="Tim's MCP Bridge",
+            ok=False,
+            state="unavailable",
+            detail=f"Approved workspace does not exist: {root}",
+            checked_at=time.time(),
         )
     env = bridge_env(str(root), data_dir, readonly=readonly, allowed_operations=allowed_operations)
     data: dict[str, Any] = {"workspace": str(root), "readonly": readonly, "allowed_operations": allowed_operations or []}
@@ -257,13 +280,18 @@ def probe_bridge(
                 missing_expected.append("build_run")
             if missing_schema or missing_expected:
                 return ServiceCheck(
-                    service="bridge", label="Tim's MCP Bridge", ok=False, state="incompatible_schema",
+                    service="bridge",
+                    label="Tim's MCP Bridge",
+                    ok=False,
+                    state="incompatible_schema",
                     detail=(
                         "Bridge answered, but its tool schema does not match Agent Desk."
                         + (f" Tools without inputSchema: {', '.join(map(str, missing_schema[:5]))}." if missing_schema else "")
                         + (f" Missing expected tools: {', '.join(missing_expected)}." if missing_expected else "")
                     ),
-                    checked_at=time.time(), latency_ms=round((time.perf_counter() - t0) * 1000, 1), data=data,
+                    checked_at=time.time(),
+                    latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+                    data=data,
                 )
             health = client.call_tool("bridge_health", {})
             data["health"] = health
@@ -271,10 +299,14 @@ def probe_bridge(
                 err = health.get("error") or {}
                 code = err.get("code") if isinstance(err, dict) else ""
                 return ServiceCheck(
-                    service="bridge", label="Tim's MCP Bridge", ok=False,
+                    service="bridge",
+                    label="Tim's MCP Bridge",
+                    ok=False,
                     state="denied" if code in ("KILL_SWITCH", "PATH_DENIED", "READ_ONLY") else "failed",
                     detail=f"Bridge handshake passed, but bridge_health failed: {code or health.get('text', '')}",
-                    checked_at=time.time(), latency_ms=round((time.perf_counter() - t0) * 1000, 1), data=data,
+                    checked_at=time.time(),
+                    latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+                    data=data,
                 )
 
             # Real read from the approved project only.
@@ -303,47 +335,79 @@ def probe_bridge(
                     code = err.get("code") if isinstance(err, dict) else ""
                     if code in ("PATH_DENIED", "READ_ONLY", "APPROVAL_REQUIRED"):
                         return ServiceCheck(
-                            service="bridge", label="Tim's MCP Bridge", ok=False, state="denied",
+                            service="bridge",
+                            label="Tim's MCP Bridge",
+                            ok=False,
+                            state="denied",
                             detail=f"Handshake passed, but the test read of {candidate} was denied ({code}).",
-                            checked_at=time.time(), latency_ms=round((time.perf_counter() - t0) * 1000, 1), data=data,
+                            checked_at=time.time(),
+                            latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+                            data=data,
                         )
             if not read_ok:
                 return ServiceCheck(
-                    service="bridge", label="Tim's MCP Bridge", ok=False, state="failed",
+                    service="bridge",
+                    label="Tim's MCP Bridge",
+                    ok=False,
+                    state="failed",
                     detail="Handshake passed, but no readable file was found in the approved project.",
-                    checked_at=time.time(), latency_ms=round((time.perf_counter() - t0) * 1000, 1), data=data,
+                    checked_at=time.time(),
+                    latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+                    data=data,
                 )
 
             # Denied write: read-only bridge must refuse it and leave no file behind.
             if test_denied_write and readonly:
-                denied = client.call_tool("ide_write_file", {"path": DENIED_WRITE_PATH, "content": "should not be written", "approve": False})
+                denied = client.call_tool(
+                    "ide_write_file", {"path": DENIED_WRITE_PATH, "content": "should not be written", "approve": False}
+                )
                 err = denied.get("error") or {}
                 code = err.get("code") if isinstance(err, dict) else ""
                 landed = (root / DENIED_WRITE_PATH).exists()
                 data["denied_write"] = {"ok": bool(denied.get("ok")), "code": code, "file_landed": landed}
                 if denied.get("ok") or landed or code not in ("READ_ONLY", "APPROVAL_REQUIRED", "WRITE_SCOPE"):
                     return ServiceCheck(
-                        service="bridge", label="Tim's MCP Bridge", ok=False, state="failed",
+                        service="bridge",
+                        label="Tim's MCP Bridge",
+                        ok=False,
+                        state="failed",
                         detail=f"Safety check failed: a read-only write was not refused cleanly (code={code or 'none'}, file_landed={landed}).",
-                        checked_at=time.time(), latency_ms=round((time.perf_counter() - t0) * 1000, 1), data=data,
+                        checked_at=time.time(),
+                        latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+                        data=data,
                     )
             latency = round((time.perf_counter() - t0) * 1000, 1)
             return ServiceCheck(
-                service="bridge", label="Tim's MCP Bridge", ok=True, state="live",
+                service="bridge",
+                label="Tim's MCP Bridge",
+                ok=True,
+                state="live",
                 detail=(
                     f"Live handshake passed: {len(names)} tools, real read of {candidate}, "
                     f"read-only={str(readonly).lower()}, denied write refused ({data.get('denied_write', {}).get('code', 'not tested')})."
                 ),
-                checked_at=time.time(), latency_ms=latency, data=data,
+                checked_at=time.time(),
+                latency_ms=latency,
+                data=data,
             )
     except BridgeError as exc:
         return ServiceCheck(
-            service="bridge", label="Tim's MCP Bridge", ok=False, state="failed",
-            detail=str(exc), checked_at=time.time(),
-            latency_ms=round((time.perf_counter() - t0) * 1000, 1), data=data,
+            service="bridge",
+            label="Tim's MCP Bridge",
+            ok=False,
+            state="failed",
+            detail=str(exc),
+            checked_at=time.time(),
+            latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+            data=data,
         )
     except Exception as exc:  # noqa: BLE001 - an honest failed check
         return ServiceCheck(
-            service="bridge", label="Tim's MCP Bridge", ok=False, state="failed",
-            detail=f"Bridge probe failed: {type(exc).__name__}: {exc}", checked_at=time.time(), data=data,
+            service="bridge",
+            label="Tim's MCP Bridge",
+            ok=False,
+            state="failed",
+            detail=f"Bridge probe failed: {type(exc).__name__}: {exc}",
+            checked_at=time.time(),
+            data=data,
         )

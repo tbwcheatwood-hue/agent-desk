@@ -1,4 +1,5 @@
 """Domain mixins composed into the application Service facade."""
+
 from .artifacts import ArtifactMixin
 from .common import (
     CODING_PORT,

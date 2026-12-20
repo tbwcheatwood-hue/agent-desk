@@ -3,10 +3,11 @@
 Every subsystem (Hermes, providers, Bridge, workbench, personal features and the
 Qt shell) uses these types. There is one contract, not one registry per feature.
 """
+
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
 import time
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 PERSONAL = "personal"

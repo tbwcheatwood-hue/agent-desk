@@ -95,7 +95,11 @@ def test_provider_selection_is_independent_and_keys_not_in_settings(desk, monkey
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
     assert "sk-test-remembered" in env_path.read_text(encoding="utf-8")
     assert "sk-test-remembered" not in desk.paths.settings_file.read_text(encoding="utf-8")
-    assert "sk-test-remembered" not in (desk.paths.profile_home(CODING) / ".env").read_text(encoding="utf-8") if (desk.paths.profile_home(CODING) / ".env").exists() else True
+    assert (
+        "sk-test-remembered" not in (desk.paths.profile_home(CODING) / ".env").read_text(encoding="utf-8")
+        if (desk.paths.profile_home(CODING) / ".env").exists()
+        else True
+    )
     desk.clear_openai_key(PERSONAL)
     assert desk.registry.openai_key(PERSONAL)[0] == ""
 
@@ -122,8 +126,11 @@ def test_memory_approval_and_sharing_are_real_files(desk):
 
 def test_skill_install_and_verified_result(desk, monkeypatch):
     skill = desk.save_skill(
-        name="Readiness Checker", description="Checks readiness", instructions="Always reply SKILL READY.",
-        version="1.0.0", fixture={"prompt": "Reply with exactly: SKILL READY", "expected_contains": ["SKILL READY"]},
+        name="Readiness Checker",
+        description="Checks readiness",
+        instructions="Always reply SKILL READY.",
+        version="1.0.0",
+        fixture={"prompt": "Reply with exactly: SKILL READY", "expected_contains": ["SKILL READY"]},
     )
     installed = desk.install_skill(skill.id)
     assert installed.status == "installed"
@@ -194,19 +201,65 @@ def test_post_process_extracts_change_check_and_artifacts(desk):
     conv = desk.new_conversation(CODING, "Fix test")
 
     def wrapped(name: str, result: dict) -> str:
-        return f'<untrusted_tool_result source="mcp__tim_bridge__{name}">{json.dumps({"result": json.dumps(result)})}</untrusted_tool_result>'
+        return (
+            f'<untrusted_tool_result source="mcp__tim_bridge__{name}">{json.dumps({"result": json.dumps(result)})}</untrusted_tool_result>'
+        )
 
     def call(call_id: str, name: str, args: dict) -> dict:
-        return {"id": call_id, "function": {"name": "tool_call", "arguments": json.dumps({"calls": [{"name": f"mcp__tim_bridge__{name}", "arguments": args}]})}}
+        return {
+            "id": call_id,
+            "function": {
+                "name": "tool_call",
+                "arguments": json.dumps({"calls": [{"name": f"mcp__tim_bridge__{name}", "arguments": args}]}),
+            },
+        }
 
     session = [
         {"role": "user", "content": "Fix the failing test"},
-        {"role": "assistant", "content": "", "tool_calls": [call("c1", "ide_patch_preview", {"changes": [{"path": "src/habit.js", "old": "x", "new": "y"}]})]},
-        {"role": "tool", "tool_call_id": "c1", "content": wrapped("ide_patch_preview", {"ok": True, "patch_id": "patch-abc", "unified_diff": "--- a/src/habit.js\n+++ b/src/habit.js\n@@ -1 +1 @@\n-x\n+y", "files": [{"path": "src/habit.js"}]})},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [call("c1", "ide_patch_preview", {"changes": [{"path": "src/habit.js", "old": "x", "new": "y"}]})],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": wrapped(
+                "ide_patch_preview",
+                {
+                    "ok": True,
+                    "patch_id": "patch-abc",
+                    "unified_diff": "--- a/src/habit.js\n+++ b/src/habit.js\n@@ -1 +1 @@\n-x\n+y",
+                    "files": [{"path": "src/habit.js"}],
+                },
+            ),
+        },
         {"role": "assistant", "content": "", "tool_calls": [call("c2", "ide_patch_apply", {"patch_id": "patch-abc", "approve": True})]},
-        {"role": "tool", "tool_call_id": "c2", "content": wrapped("ide_patch_apply", {"ok": True, "patch_id": "patch-abc", "applied": True, "files": [{"path": "src/habit.js"}]})},
+        {
+            "role": "tool",
+            "tool_call_id": "c2",
+            "content": wrapped(
+                "ide_patch_apply", {"ok": True, "patch_id": "patch-abc", "applied": True, "files": [{"path": "src/habit.js"}]}
+            ),
+        },
         {"role": "assistant", "content": "", "tool_calls": [call("c3", "build_run", {"project": ".", "operation": "test"})]},
-        {"role": "tool", "tool_call_id": "c3", "content": wrapped("build_run", {"ok": True, "operation": "test", "outcome": "ok", "exit_code": 0, "run_id": "bridge-run-1", "stdout": "2 tests pass", "stderr": "", "plan": {"command": ["node", "--test"]}})},
+        {
+            "role": "tool",
+            "tool_call_id": "c3",
+            "content": wrapped(
+                "build_run",
+                {
+                    "ok": True,
+                    "operation": "test",
+                    "outcome": "ok",
+                    "exit_code": 0,
+                    "run_id": "bridge-run-1",
+                    "stdout": "2 tests pass",
+                    "stderr": "",
+                    "plan": {"command": ["node", "--test"]},
+                },
+            ),
+        },
         {"role": "assistant", "content": "Fixed src/habit.js; test passes."},
     ]
     desk.store.create_run("run-abc", conv.session_id, CODING, "running", "qwen", "borg", "build", profile.root)

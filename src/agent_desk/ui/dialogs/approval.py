@@ -1,51 +1,32 @@
 """Approval dialog for Hermes / Bridge tool calls."""
+
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QFileDialog,
-    QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSpinBox,
-    QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, ServiceCheck, WorkspaceScope
-from ...providers import PROVIDER_LABELS
+from ...contracts import ApprovalRequest
 from ...service import Service
-from ...workspace import ProjectProfile
-from ..theme import PALETTE, badge_style, mono_font, ui_font
-from ..widgets import Badge, Dot, FunctionWorker, SectionLabel, clear_layout
-
-
+from ..theme import mono_font
+from ..widgets import Badge, SectionLabel
 from .common import _spawn
 
 
 class ApprovalDialog(QDialog):
     """Exact, scoped approval prompt for one Hermes / Bridge tool call."""
 
-    def __init__(self, service: Service, req: ApprovalRequest, on_finished: Callable[[], None] | None = None, parent: QWidget | None = None):
+    def __init__(
+        self, service: Service, req: ApprovalRequest, on_finished: Callable[[], None] | None = None, parent: QWidget | None = None
+    ):
         super().__init__(parent)
         self.service = service
         self.req = req

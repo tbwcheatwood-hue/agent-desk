@@ -64,9 +64,15 @@ def test_empty_state_suggestions_differ_by_workspace_and_mode():
 
 def test_approval_dialog_lists_exact_scope_without_network(desk):
     req = ApprovalRequest(
-        id="r1:p1", run_id="run-1", session_id="s1", workspace=CODING, request_id="p1",
-        tool="ide_patch_apply", action="MCP tool 'ide_patch_apply' arguments: {\"patch_id\": \"abc\", \"approve\": true}",
-        description="Server 'tim-bridge' is configured 'trust: untrusted'.", choices=["once", "session", "always", "deny"],
+        id="r1:p1",
+        run_id="run-1",
+        session_id="s1",
+        workspace=CODING,
+        request_id="p1",
+        tool="ide_patch_apply",
+        action='MCP tool \'ide_patch_apply\' arguments: {"patch_id": "abc", "approve": true}',
+        description="Server 'tim-bridge' is configured 'trust: untrusted'.",
+        choices=["once", "session", "always", "deny"],
     )
     dlg = dialogs_mod.ApprovalDialog(desk, req)
     labels = [b.text() for b in dlg._buttons]
@@ -149,8 +155,14 @@ def test_approval_dialog_choices_action_text_and_deny_on_close():
 
     service = StubService()
     req = ApprovalRequest(
-        id="run-1:prompt-1", run_id="run-1", session_id="s1", workspace=CODING, request_id="prompt-1",
-        tool="ide_patch_apply", action="MCP tool 'ide_patch_apply' arguments: {}", description="trust: untrusted",
+        id="run-1:prompt-1",
+        run_id="run-1",
+        session_id="s1",
+        workspace=CODING,
+        request_id="prompt-1",
+        tool="ide_patch_apply",
+        action="MCP tool 'ide_patch_apply' arguments: {}",
+        description="trust: untrusted",
         choices=["once", "session", "always", "deny"],
     )
     dlg = dialogs_mod.ApprovalDialog(service, req)
@@ -166,7 +178,9 @@ def test_approval_dialog_choices_action_text_and_deny_on_close():
     assert service.calls == [(req.id, "deny")]
     assert dlg.result() == 1
 
-    minimal_req = ApprovalRequest(id="a2", run_id="r2", session_id="s1", workspace=CODING, tool="build_run", action="", choices=["once", "deny"])
+    minimal_req = ApprovalRequest(
+        id="a2", run_id="r2", session_id="s1", workspace=CODING, tool="build_run", action="", choices=["once", "deny"]
+    )
     minimal = dialogs_mod.ApprovalDialog(service, minimal_req)
     assert [b.text() for b in minimal._buttons] == ["Approve once", "Deny"]
     edits = minimal.findChildren(QPlainTextEdit)
@@ -240,10 +254,40 @@ def test_run_timeline_renders_events_and_empty_state(desk):
     desk.store.create_run("run-t", conv.session_id, CODING, "completed", "qwen", "borg", "build", profile.root)
     for event in (
         RunEvent(run_id="run-t", session_id=conv.session_id, workspace=CODING, kind="running", summary="Hermes is running the goal."),
-        RunEvent(run_id="run-t", session_id=conv.session_id, workspace=CODING, kind="approval_pending", tool="ide_read_file", summary="Approve ide_read_file"),
-        RunEvent(run_id="run-t", session_id=conv.session_id, workspace=CODING, kind="approval_decided", tool="ide_read_file", summary="User chose once", data={"choice": "once"}),
-        RunEvent(run_id="run-t", session_id=conv.session_id, workspace=CODING, kind="check.completed", tool="build_run", summary="Check 'test' passed"),
-        RunEvent(run_id="run-t", session_id=conv.session_id, workspace=CODING, kind="check.failed", tool="build_run", summary="Check 'lint' failed", data={"error": "exit 1"}),
+        RunEvent(
+            run_id="run-t",
+            session_id=conv.session_id,
+            workspace=CODING,
+            kind="approval_pending",
+            tool="ide_read_file",
+            summary="Approve ide_read_file",
+        ),
+        RunEvent(
+            run_id="run-t",
+            session_id=conv.session_id,
+            workspace=CODING,
+            kind="approval_decided",
+            tool="ide_read_file",
+            summary="User chose once",
+            data={"choice": "once"},
+        ),
+        RunEvent(
+            run_id="run-t",
+            session_id=conv.session_id,
+            workspace=CODING,
+            kind="check.completed",
+            tool="build_run",
+            summary="Check 'test' passed",
+        ),
+        RunEvent(
+            run_id="run-t",
+            session_id=conv.session_id,
+            workspace=CODING,
+            kind="check.failed",
+            tool="build_run",
+            summary="Check 'lint' failed",
+            data={"error": "exit 1"},
+        ),
     ):
         desk.store.add_event(event)
     window = MainWindow(desk, auto_start=False)
@@ -257,7 +301,13 @@ def test_run_timeline_renders_events_and_empty_state(desk):
     assert len(cards) == 5
     assert [c.property("kind") for c in cards] == ["active", "approval", "approval", "good", "bad"]
     labels = [label.text() for label in window.timeline_host.findChildren(QLabel)]
-    for summary in ("Hermes is running the goal.", "Approve ide_read_file", "User chose once", "Check 'test' passed", "Check 'lint' failed"):
+    for summary in (
+        "Hermes is running the goal.",
+        "Approve ide_read_file",
+        "User chose once",
+        "Check 'test' passed",
+        "Check 'lint' failed",
+    ):
         assert summary in labels
     assert any("choice: once" in text for text in labels) and any("error: exit 1" in text for text in labels)
     badges = {b.text(): b._state for b in window.timeline_host.findChildren(Badge)}
@@ -276,13 +326,37 @@ def test_run_timeline_renders_events_and_empty_state(desk):
 
 
 def test_changes_view_diff_and_undo_gating(desk):
-    profile = desk.demo_project()
+    desk.demo_project()
     desk.set_enabled_checks(CODING, ["test"])
     desk.set_mode(CODING, "build")
     conv = desk.new_conversation(CODING, "Changes chat")
     desk.store.add_message(conv.session_id, "user", "change a file")
-    desk.store.add_change(ChangeRef(id="chg1", workspace=CODING, session_id=conv.session_id, run_id="run-1", patch_id="patch-1", diff=DIFF_TEXT, files=["src/habit.js"], status="applied", created_at=100.0))
-    desk.store.add_change(ChangeRef(id="chg2", workspace=CODING, session_id=conv.session_id, run_id="run-1", patch_id="patch-2", diff="", files=["src/other.js"], status="proposed", created_at=200.0))
+    desk.store.add_change(
+        ChangeRef(
+            id="chg1",
+            workspace=CODING,
+            session_id=conv.session_id,
+            run_id="run-1",
+            patch_id="patch-1",
+            diff=DIFF_TEXT,
+            files=["src/habit.js"],
+            status="applied",
+            created_at=100.0,
+        )
+    )
+    desk.store.add_change(
+        ChangeRef(
+            id="chg2",
+            workspace=CODING,
+            session_id=conv.session_id,
+            run_id="run-1",
+            patch_id="patch-2",
+            diff="",
+            files=["src/other.js"],
+            status="proposed",
+            created_at=200.0,
+        )
+    )
     window = MainWindow(desk, auto_start=False)
     window.show()
     window._request_workspace(CODING)
@@ -328,9 +402,46 @@ def test_artifacts_verified_unverified_selection_and_export(desk, tmp_path, monk
     desk.store.add_message(conv.session_id, "user", "show artifacts")
     out_file = tmp_path / "test-output.txt"
     out_file.write_text("2 tests passed\n", encoding="utf-8")
-    desk.store.add_artifact(ArtifactRef(id="diff-1", workspace=CODING, session_id=conv.session_id, run_id="run-1", kind="diff", title="Proposed diff — src/habit.js", content=DIFF_TEXT, verified=False, created_at=100.0))
-    desk.store.add_artifact(ArtifactRef(id="answer-1", workspace=CODING, session_id=conv.session_id, run_id="run-1", kind="final_answer", title="Final answer — Fixed", content="Done", verified=False, created_at=200.0))
-    desk.store.add_artifact(ArtifactRef(id="check-1", workspace=CODING, session_id=conv.session_id, run_id="run-1", kind="check_result", title="test check — ok (exit 0)", content=CHECK_CONTENT, verified=True, meta={"exit_code": 0, "operation": "test"}, created_at=300.0))
+    desk.store.add_artifact(
+        ArtifactRef(
+            id="diff-1",
+            workspace=CODING,
+            session_id=conv.session_id,
+            run_id="run-1",
+            kind="diff",
+            title="Proposed diff — src/habit.js",
+            content=DIFF_TEXT,
+            verified=False,
+            created_at=100.0,
+        )
+    )
+    desk.store.add_artifact(
+        ArtifactRef(
+            id="answer-1",
+            workspace=CODING,
+            session_id=conv.session_id,
+            run_id="run-1",
+            kind="final_answer",
+            title="Final answer — Fixed",
+            content="Done",
+            verified=False,
+            created_at=200.0,
+        )
+    )
+    desk.store.add_artifact(
+        ArtifactRef(
+            id="check-1",
+            workspace=CODING,
+            session_id=conv.session_id,
+            run_id="run-1",
+            kind="check_result",
+            title="test check — ok (exit 0)",
+            content=CHECK_CONTENT,
+            verified=True,
+            meta={"exit_code": 0, "operation": "test"},
+            created_at=300.0,
+        )
+    )
     window = MainWindow(desk, auto_start=False)
     window.show()
     window._request_workspace(CODING)
@@ -365,14 +476,39 @@ def test_artifacts_verified_unverified_selection_and_export(desk, tmp_path, monk
     exported_text = exported[0].read_text(encoding="utf-8")
     assert "# test check — ok (exit 0)" in exported_text and "verified: yes" in exported_text and '"outcome": "ok"' in exported_text
 
-    desk.store.add_artifact(ArtifactRef(id="out-1", workspace=CODING, session_id=conv.session_id, run_id="run-1", kind="build_output", title="test output — out.txt", path=str(out_file), content="", verified=True, meta={"operation": "test"}, created_at=400.0))
+    desk.store.add_artifact(
+        ArtifactRef(
+            id="out-1",
+            workspace=CODING,
+            session_id=conv.session_id,
+            run_id="run-1",
+            kind="build_output",
+            title="test output — out.txt",
+            path=str(out_file),
+            content="",
+            verified=True,
+            meta={"operation": "test"},
+            created_at=400.0,
+        )
+    )
     window._refresh_artifacts()
     assert "test output" in window.artifacts_list.item(0).text()
     assert window.artifact_title.text() == "test output — out.txt"
     assert window.artifact_open_btn.isEnabled() is True
     assert f"Build output stored at:\n{out_file}" in window.artifact_view.toPlainText()
 
-    desk.store.add_artifact(ArtifactRef(id="out-2", workspace=PERSONAL, session_id="p1", run_id="rp", kind="final_answer", title="Personal answer", content="hi", verified=False))
+    desk.store.add_artifact(
+        ArtifactRef(
+            id="out-2",
+            workspace=PERSONAL,
+            session_id="p1",
+            run_id="rp",
+            kind="final_answer",
+            title="Personal answer",
+            content="hi",
+            verified=False,
+        )
+    )
     window._request_workspace(PERSONAL)
     window._refresh_artifacts()
     assert window.artifacts_list.count() == 1 and "Personal answer" in window.artifacts_list.item(0).text()
@@ -415,6 +551,7 @@ def test_setup_dialog_project_validation_and_check_states(desk):
     dlg = dialogs_mod.SetupDialog(desk, auto_run=False)
     assert profile.name in dlg.project_label.text() and profile.root in dlg.project_label.text()
     assert "Detected: JavaScript" in dlg.project_note.text()
+
     def named_checkboxes():
         return [cb for cb in dlg.findChildren(QCheckBox) if cb.text().startswith("Allow named check")]
 

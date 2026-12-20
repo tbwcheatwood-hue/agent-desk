@@ -1,4 +1,5 @@
 """Post-run transcript extraction for diffs, applied patches, checks, and artifacts."""
+
 from __future__ import annotations
 
 import json
@@ -10,9 +11,10 @@ from typing import Any
 
 from ..contracts import ArtifactRef, ChangeRef, RunEvent, WorkspaceScope
 from .common import _files_from_preview, _short
+from .context import ServiceContext
 
 
-class ExtractionMixin:
+class ExtractionMixin(ServiceContext):
     @staticmethod
     def _tool_source(content: Any) -> str:
         if isinstance(content, str):
@@ -70,10 +72,11 @@ class ExtractionMixin:
         for m in fresh:
             if not isinstance(m, dict):
                 continue
-            for call in (m.get("tool_calls") or []):
+            for call in m.get("tool_calls") or []:
                 if not isinstance(call, dict):
                     continue
-                fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                raw_fn = call.get("function")
+                fn: dict[str, Any] = raw_fn if isinstance(raw_fn, dict) else {}
                 name = str(fn.get("name") or call.get("name") or "")
                 args = fn.get("arguments") if "arguments" in fn else call.get("arguments")
                 parsed_args: Any = args
@@ -95,10 +98,18 @@ class ExtractionMixin:
                     call_map.setdefault(str(call["id"]), []).extend(inner_calls)
 
         def add_event(kind: str, tool: str, summary: str, data: dict[str, Any]) -> None:
-            self.store.add_event(RunEvent(
-                run_id=run_id, session_id=session_id, workspace=workspace, kind=kind, tool=tool,
-                summary=summary, data=data, timestamp=time.time(),
-            ))
+            self.store.add_event(
+                RunEvent(
+                    run_id=run_id,
+                    session_id=session_id,
+                    workspace=workspace,
+                    kind=kind,
+                    tool=tool,
+                    summary=summary,
+                    data=data,
+                    timestamp=time.time(),
+                )
+            )
 
         for m in fresh:
             if not isinstance(m, dict) or m.get("role") != "tool":
@@ -121,21 +132,45 @@ class ExtractionMixin:
                     diff = "\n".join(str(f.get("diff")) for f in result["files"] if isinstance(f, dict) and f.get("diff"))
                 files, file_meta = _files_from_preview(result)
                 if not files and isinstance(args, dict):
-                    files = [c.get("path") for c in (args.get("changes") or []) if isinstance(c, dict) and c.get("path")]
+                    files = [str(c.get("path")) for c in (args.get("changes") or []) if isinstance(c, dict) and c.get("path")]
                 change_id = f"change-{patch_id}"
                 change = ChangeRef(
-                    id=change_id, workspace=workspace, session_id=session_id, run_id=run_id, patch_id=patch_id,
-                    diff=diff, files=files, status="proposed", created_at=time.time(),
-                    meta={"files": file_meta, "raw_keys": sorted(result.keys()), "call_id": call_id,
-                          "summary": str(result.get("summary") or result.get("message") or "")},
+                    id=change_id,
+                    workspace=workspace,
+                    session_id=session_id,
+                    run_id=run_id,
+                    patch_id=patch_id,
+                    diff=diff,
+                    files=files,
+                    status="proposed",
+                    created_at=time.time(),
+                    meta={
+                        "files": file_meta,
+                        "raw_keys": sorted(result.keys()),
+                        "call_id": call_id,
+                        "summary": str(result.get("summary") or result.get("message") or ""),
+                    },
                 )
                 self.store.add_change(change)
-                self.store.add_artifact(ArtifactRef(
-                    id=f"diff-{patch_id}", workspace=workspace, session_id=session_id, run_id=run_id, kind="diff",
-                    title=f"Proposed diff — {', '.join(files[:3]) or 'patch'}", content=diff, verified=False,
-                    meta={"patch_id": patch_id, "files": files, "change_id": change_id},
-                ))
-                add_event("change.proposed", name, f"Patch preview created for {', '.join(files) or 'files'} (patch {patch_id[:12]}).", {"patch_id": patch_id, "files": files, "change_id": change_id})
+                self.store.add_artifact(
+                    ArtifactRef(
+                        id=f"diff-{patch_id}",
+                        workspace=workspace,
+                        session_id=session_id,
+                        run_id=run_id,
+                        kind="diff",
+                        title=f"Proposed diff — {', '.join(files[:3]) or 'patch'}",
+                        content=diff,
+                        verified=False,
+                        meta={"patch_id": patch_id, "files": files, "change_id": change_id},
+                    )
+                )
+                add_event(
+                    "change.proposed",
+                    name,
+                    f"Patch preview created for {', '.join(files) or 'files'} (patch {patch_id[:12]}).",
+                    {"patch_id": patch_id, "files": files, "change_id": change_id},
+                )
             elif name == "ide_patch_apply":
                 patch_id = str(result.get("patch_id") or (args.get("patch_id") if isinstance(args, dict) else "") or "")
                 if ok:
@@ -144,16 +179,42 @@ class ExtractionMixin:
                     if not files and isinstance(result.get("files"), list):
                         files = [str(f.get("path") if isinstance(f, dict) else f) for f in result["files"]]
                     if target is None:
-                        change = ChangeRef(id=f"change-{patch_id or uuid.uuid4().hex[:8]}", workspace=workspace, session_id=session_id, run_id=run_id, patch_id=patch_id, diff="", files=files, status="applied", created_at=time.time())
+                        change = ChangeRef(
+                            id=f"change-{patch_id or uuid.uuid4().hex[:8]}",
+                            workspace=workspace,
+                            session_id=session_id,
+                            run_id=run_id,
+                            patch_id=patch_id,
+                            diff="",
+                            files=files,
+                            status="applied",
+                            created_at=time.time(),
+                        )
                         self.store.add_change(change)
                         change_id = change.id
                     else:
                         change_id = target["id"]
-                        meta = dict(target["meta"]); meta["apply_result"] = {k: v for k, v in result.items() if k not in ("diff", "content")}
+                        meta = dict(target["meta"])
+                        meta["apply_result"] = {k: v for k, v in result.items() if k not in ("diff", "content")}
                         self.store.update_change(change_id, status="applied", files=files, meta=meta)
-                    add_event("change.applied", name, f"Patch {patch_id[:12] or ''} applied by Tim's MCP Bridge.", {"patch_id": patch_id, "change_id": change_id, "files": files, "result": {k: v for k, v in result.items() if k not in ("diff", "content")}})
+                    add_event(
+                        "change.applied",
+                        name,
+                        f"Patch {patch_id[:12] or ''} applied by Tim's MCP Bridge.",
+                        {
+                            "patch_id": patch_id,
+                            "change_id": change_id,
+                            "files": files,
+                            "result": {k: v for k, v in result.items() if k not in ("diff", "content")},
+                        },
+                    )
                 else:
-                    add_event("change.apply_failed", name, f"Patch apply did not succeed: {(result.get('error') or {}).get('message') if isinstance(result.get('error'), dict) else 'Bridge refused the apply'}.", {"patch_id": patch_id, "error": result.get("error")})
+                    add_event(
+                        "change.apply_failed",
+                        name,
+                        f"Patch apply did not succeed: {(result.get('error') or {}).get('message') if isinstance(result.get('error'), dict) else 'Bridge refused the apply'}.",
+                        {"patch_id": patch_id, "error": result.get("error")},
+                    )
             elif name == "ide_patch_undo":
                 patch_id = str(result.get("patch_id") or (args.get("patch_id") if isinstance(args, dict) else "") or "")
                 if ok:
@@ -168,28 +229,47 @@ class ExtractionMixin:
                 bridge_run_id = str(result.get("run_id") or uuid.uuid4().hex[:12])
                 passed = ok and outcome.lower() in ("passed", "pass", "ok", "success") and (exit_code in (0, None))
                 verified = bool(passed and not result.get("error"))
-                produced = result.get("artifacts") if isinstance(result.get("artifacts"), list) else []
+                raw_produced = result.get("artifacts")
+                produced: list[Any] = raw_produced if isinstance(raw_produced, list) else []
                 artifact_summary = []
                 for a in produced:
                     if isinstance(a, dict):
                         artifact_summary.append({k: a.get(k) for k in ("path", "exists", "bytes", "sha256")})
                 content_obj = {
-                    "operation": operation, "outcome": outcome, "exit_code": exit_code, "passed": passed,
+                    "operation": operation,
+                    "outcome": outcome,
+                    "exit_code": exit_code,
+                    "passed": passed,
                     "command": (result.get("plan") or {}).get("command") if isinstance(result.get("plan"), dict) else None,
                     "stdout": str(result.get("stdout") or "")[:6000],
                     "stderr": str(result.get("stderr") or "")[:6000],
                     "diagnostics": result.get("diagnostics"),
                     "artifacts": artifact_summary,
-                    "sandbox": result.get("sandbox"), "budget": result.get("budget"),
+                    "sandbox": result.get("sandbox"),
+                    "budget": result.get("budget"),
                     "run_id": bridge_run_id,
                 }
                 content = json.dumps(content_obj, indent=2, ensure_ascii=False)
-                self.store.add_artifact(ArtifactRef(
-                    id=f"check-{bridge_run_id}-{operation}", workspace=workspace, session_id=session_id, run_id=run_id,
-                    kind="check_result", title=f"{operation} check — {outcome}" + (f" (exit {exit_code})" if exit_code is not None else ""),
-                    content=content, verified=verified,
-                    meta={"operation": operation, "outcome": outcome, "exit_code": exit_code, "bridge_run_id": bridge_run_id, "passed": passed, "verified": verified},
-                ))
+                self.store.add_artifact(
+                    ArtifactRef(
+                        id=f"check-{bridge_run_id}-{operation}",
+                        workspace=workspace,
+                        session_id=session_id,
+                        run_id=run_id,
+                        kind="check_result",
+                        title=f"{operation} check — {outcome}" + (f" (exit {exit_code})" if exit_code is not None else ""),
+                        content=content,
+                        verified=verified,
+                        meta={
+                            "operation": operation,
+                            "outcome": outcome,
+                            "exit_code": exit_code,
+                            "bridge_run_id": bridge_run_id,
+                            "passed": passed,
+                            "verified": verified,
+                        },
+                    )
+                )
                 for idx, a in enumerate(produced):
                     if not isinstance(a, dict) or not a.get("path"):
                         continue
@@ -204,11 +284,20 @@ class ExtractionMixin:
                     exists = bool(a.get("exists")) and resolved.exists()
                     if not exists:
                         continue
-                    self.store.add_artifact(ArtifactRef(
-                        id=f"output-{bridge_run_id}-{idx}", workspace=workspace, session_id=session_id, run_id=run_id,
-                        kind="build_output", title=f"{operation} output — {apath}", path=str(resolved), verified=True,
-                        content="", meta={"operation": operation, "bytes": a.get("bytes"), "sha256": a.get("sha256"), "exists": True},
-                    ))
+                    self.store.add_artifact(
+                        ArtifactRef(
+                            id=f"output-{bridge_run_id}-{idx}",
+                            workspace=workspace,
+                            session_id=session_id,
+                            run_id=run_id,
+                            kind="build_output",
+                            title=f"{operation} output — {apath}",
+                            path=str(resolved),
+                            verified=True,
+                            content="",
+                            meta={"operation": operation, "bytes": a.get("bytes"), "sha256": a.get("sha256"), "exists": True},
+                        )
+                    )
                 summary = f"Check '{operation}' {'passed' if passed else 'did not pass'} (outcome {outcome}, exit {exit_code})."
                 add_event("check.completed" if passed else "check.failed", name, summary, content_obj)
             elif name in ("ide_read_file",) and result.get("truncated"):
@@ -217,11 +306,19 @@ class ExtractionMixin:
         if output:
             first = output.splitlines()[0] if output.splitlines() else ""
             label = "Final answer" if status == "completed" else "Partial answer"
-            self.store.add_artifact(ArtifactRef(
-                id=f"answer-{run_id}", workspace=workspace, session_id=session_id, run_id=run_id, kind="final_answer",
-                title=f"{label} — {_short(first, 64)}", content=output, verified=False,
-                meta={"run_id": run_id, "run_status": status},
-            ))
+            self.store.add_artifact(
+                ArtifactRef(
+                    id=f"answer-{run_id}",
+                    workspace=workspace,
+                    session_id=session_id,
+                    run_id=run_id,
+                    kind="final_answer",
+                    title=f"{label} — {_short(first, 64)}",
+                    content=output,
+                    verified=False,
+                    meta={"run_id": run_id, "run_status": status},
+                )
+            )
 
     def _extract_memory_proposals(self, workspace: str, session_id: str, run_id: str, output: str) -> None:
         if not output:
@@ -233,4 +330,10 @@ class ExtractionMixin:
             existing = [e for e in self.store.list_memory(workspace=None) if e.content == content]
             if existing:
                 continue
-            self.propose_memory(workspace, content, f"Proposed by the agent in run {run_id}.", shared=(m.group(1) or "false").lower() == "true", source=session_id)
+            self.propose_memory(
+                workspace,
+                content,
+                f"Proposed by the agent in run {run_id}.",
+                shared=(m.group(1) or "false").lower() == "true",
+                source=session_id,
+            )

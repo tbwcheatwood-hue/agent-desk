@@ -1,17 +1,14 @@
 """Skills dialog."""
+
 from __future__ import annotations
 
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
     QComboBox,
     QDialog,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -22,24 +19,15 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSpinBox,
     QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, ServiceCheck, WorkspaceScope
-from ...providers import PROVIDER_LABELS
 from ...service import Service
-from ...workspace import ProjectProfile
-from ..theme import PALETTE, badge_style, mono_font, ui_font
-from ..widgets import Badge, Dot, FunctionWorker, SectionLabel, clear_layout
-
-
-from .common import _header
+from ..theme import ui_font
+from ..widgets import FunctionWorker, SectionLabel
+from .common import _header, _spawn
 
 
 class SkillsDialog(QDialog):
@@ -191,10 +179,14 @@ class SkillsDialog(QDialog):
         self.regex_edit.setText(str(fx.get("expected_regex") or ""))
         if skill.last_verified_at:
             stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(skill.last_verified_at))
-            self.verify_label.setText(f"{skill.status.upper()} · last tested {stamp} via {self.service.settings.provider(self.workspace)} ({self.service.settings.model(self.workspace)})\n{skill.last_verified_result}")
+            self.verify_label.setText(
+                f"{skill.status.upper()} · last tested {stamp} via {self.service.settings.provider(self.workspace)} ({self.service.settings.model(self.workspace)})\n{skill.last_verified_result}"
+            )
             self.verify_label.setObjectName("green" if skill.status == "verified" else "error")
         else:
-            self.verify_label.setText(f"Status: {skill.status}. Not tested yet. 'Test real example' sends the fixture to the selected provider and checks the reply.")
+            self.verify_label.setText(
+                f"Status: {skill.status}. Not tested yet. 'Test real example' sends the fixture to the selected provider and checks the reply."
+            )
             self.verify_label.setObjectName("muted")
         self.verify_label.setStyleSheet("")
 
@@ -215,13 +207,19 @@ class SkillsDialog(QDialog):
 
     def _collect(self) -> dict[str, Any]:
         expected = [x.strip() for x in self.expect_edit.text().split(",") if x.strip()]
-        fixture: dict[str, Any] = {"prompt": self.prompt_edit.text().strip() or "Reply with exactly: SKILL READY", "expected_contains": expected or ["SKILL READY"]}
+        fixture: dict[str, Any] = {
+            "prompt": self.prompt_edit.text().strip() or "Reply with exactly: SKILL READY",
+            "expected_contains": expected or ["SKILL READY"],
+        }
         if self.regex_edit.text().strip():
             fixture["expected_regex"] = self.regex_edit.text().strip()
         return {
-            "name": self.name_edit.text().strip(), "version": self.version_edit.text().strip() or "0.1.0",
-            "description": self.desc_edit.text().strip(), "instructions": self.instr_edit.toPlainText().strip(),
-            "permission_scope": self.scope_combo.currentText(), "fixture": fixture,
+            "name": self.name_edit.text().strip(),
+            "version": self.version_edit.text().strip() or "0.1.0",
+            "description": self.desc_edit.text().strip(),
+            "instructions": self.instr_edit.toPlainText().strip(),
+            "permission_scope": self.scope_combo.currentText(),
+            "fixture": fixture,
         }
 
     def _save(self) -> bool:
@@ -245,7 +243,9 @@ class SkillsDialog(QDialog):
             QMessageBox.warning(self, "Agent Desk", str(exc))
             return
         self.refresh(select_id=skill.id)
-        self.verify_label.setText(f"Installed v{skill.version} to Personal and Coding Hermes skill folders as skills/{skill.slug}/SKILL.md. It is not verified until a real example passes.")
+        self.verify_label.setText(
+            f"Installed v{skill.version} to Personal and Coding Hermes skill folders as skills/{skill.slug}/SKILL.md. It is not verified until a real example passes."
+        )
         self.verify_label.setObjectName("muted")
         self.on_changed()
 
@@ -255,7 +255,9 @@ class SkillsDialog(QDialog):
         skill_id = self._current_id or ""
         self.verify_btn.setEnabled(False)
         self.verify_btn.setText("Testing real example…")
-        self.verify_label.setText(f"Sending the fixture to {self.service.settings.provider(self.workspace)} ({self.service.settings.model(self.workspace)})…")
+        self.verify_label.setText(
+            f"Sending the fixture to {self.service.settings.provider(self.workspace)} ({self.service.settings.model(self.workspace)})…"
+        )
         self.verify_label.setObjectName("copper")
 
         def ok(skill) -> None:

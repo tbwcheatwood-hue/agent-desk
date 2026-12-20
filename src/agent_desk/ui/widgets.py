@@ -1,10 +1,11 @@
 """Reusable Qt widgets for Agent Desk."""
+
 from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThread, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QThread, Signal
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -15,8 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..contracts import CODING, PERSONAL
-from .theme import PALETTE, badge_style, mono_font, ui_font
+from ..contracts import PERSONAL
+from .theme import PALETTE, badge_style
 
 
 def clear_layout(layout) -> None:
@@ -163,7 +164,9 @@ class MessageBubble(QFrame):
         self.text_label.setObjectName("messageAssistant" if role == "assistant" else "messageUser")
         self.text_label.setWordWrap(True)
         self.text_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.text_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.text_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
         self.text_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         body.addWidget(self.text_label)
         outer.addLayout(body, 1)
@@ -250,7 +253,9 @@ class EmptyState(QFrame):
         self.setup_btn.clicked.connect(self.setup_requested.emit)
         self._layout.addWidget(self.setup_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
-    def update_state(self, workspace: str, mode: str, *, has_project: bool = False, project_name: str = "", runtime_live: bool = False) -> None:
+    def update_state(
+        self, workspace: str, mode: str, *, has_project: bool = False, project_name: str = "", runtime_live: bool = False
+    ) -> None:
         clear_layout(self.chips_box)
         self.setup_btn.setVisible(not runtime_live)
         if workspace == PERSONAL:
@@ -272,13 +277,19 @@ class EmptyState(QFrame):
                 )
             elif mode == "ask":
                 self.title.setText("Ask about this project")
-                self.body.setText(f"Read-only exploration of {project_name}. Files, search, diagnostics, and git status are available. Writes, patches, and build tools are off in Ask mode.")
+                self.body.setText(
+                    f"Read-only exploration of {project_name}. Files, search, diagnostics, and git status are available. Writes, patches, and build tools are off in Ask mode."
+                )
             elif mode == "plan":
                 self.title.setText("Plan a change before touching code")
-                self.body.setText(f"Read-only planning for {project_name}. Inspect the code and produce a concrete plan. Patches and checks are off in Plan mode.")
+                self.body.setText(
+                    f"Read-only planning for {project_name}. Inspect the code and produce a concrete plan. Patches and checks are off in Plan mode."
+                )
             else:
                 self.title.setText("Build, preview, approve, verify")
-                self.body.setText(f"Build mode for {project_name}. The agent previews diffs and asks for approval for every Bridge call, then runs only the named checks you approved. No commits, pushes, or deploys.")
+                self.body.setText(
+                    f"Build mode for {project_name}. The agent previews diffs and asks for approval for every Bridge call, then runs only the named checks you approved. No commits, pushes, or deploys."
+                )
             key = f"coding:{mode}"
         for suggestion in self.SUGGESTIONS.get(key, []):
             btn = QPushButton(suggestion)

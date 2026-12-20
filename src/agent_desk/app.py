@@ -1,4 +1,5 @@
 """Agent Desk application entry point."""
+
 from __future__ import annotations
 
 import argparse
@@ -7,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .contracts import PERSONAL
-from .paths import APP_NAME, APP_VERSION, AppPaths
+from .paths import APP_NAME, APP_VERSION
 from .service import Service
 
 

@@ -1,4 +1,5 @@
 """Conversation view: chat scroll, message bubbles, empty state, and composer."""
+
 from __future__ import annotations
 
 import time
@@ -27,9 +28,7 @@ class ComposerEdit(QPlainTextEdit):
     submitted = Signal()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
-            event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-        ):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
             event.accept()
             self.submitted.emit()
             return
@@ -131,7 +130,7 @@ class ConversationView(QWidget):
     def _submitted(self) -> None:
         self._on_send()
 
-    def render(
+    def render(  # type: ignore[override]
         self,
         workspace: str,
         scope: Any,
@@ -190,7 +189,8 @@ class ConversationView(QWidget):
         if self.empty_state.isVisible():
             self.empty_state.setVisible(False)
         count = self.msg_layout.count()
-        if count and self.msg_layout.itemAt(count - 1).spacerItem() is not None:
+        last_item = self.msg_layout.itemAt(count - 1) if count else None
+        if last_item is not None and last_item.spacerItem() is not None:
             self.msg_layout.takeAt(count - 1)
         bubble = MessageBubble(role, content, meta, streaming=streaming, parent=self.msg_host)
         self.msg_layout.addWidget(bubble)

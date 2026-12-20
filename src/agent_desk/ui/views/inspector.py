@@ -1,4 +1,5 @@
 """Run Inspector view: workspace scope, latest run, approvals, and live services."""
+
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -80,7 +81,7 @@ class InspectorView(QFrame):
                 return c
         return None
 
-    def render(
+    def render(  # type: ignore[override]
         self,
         scope: Any,
         workspace: str,
@@ -94,7 +95,9 @@ class InspectorView(QFrame):
         clear_layout(self.inspector_layout)
         if not running:
             self.inspector_live.set_state(
-                "ok" if scope.workspace == PERSONAL else {"ask": "installed", "plan": "installed", "build": "pending"}.get(scope.mode, "ok"),
+                "ok"
+                if scope.workspace == PERSONAL
+                else {"ask": "installed", "plan": "installed", "build": "pending"}.get(scope.mode, "ok"),
                 "READY" if scope.workspace == PERSONAL else f"{scope.mode.upper()} READY",
             )
         # scope card
@@ -130,9 +133,9 @@ class InspectorView(QFrame):
             row.addStretch(1)
             lat = latest.get("latency_ms")
             if lat:
-                l = QLabel(f"{lat / 1000:.1f} s")
-                l.setObjectName("faint")
-                row.addWidget(l)
+                lat_label = QLabel(f"{lat / 1000:.1f} s")
+                lat_label.setObjectName("faint")
+                row.addWidget(lat_label)
             holder = QWidget()
             holder.setLayout(row)
             cl.addWidget(holder)

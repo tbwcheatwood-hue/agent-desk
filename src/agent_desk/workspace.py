@@ -1,4 +1,5 @@
 """Approved project scope, project detection, and the disposable coding demo."""
+
 from __future__ import annotations
 
 import json
@@ -7,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .contracts import CODING, PERSONAL
+from .contracts import PERSONAL
 
 
 class ScopeError(ValueError):
@@ -61,12 +62,20 @@ def detect_project(root: str | Path) -> ProjectProfile:
     if py_markers:
         toolchains.append("Python")
         markers.extend(py_markers)
-        py_test = (p / "tests").is_dir() or (p / "pytest.ini").is_file() or any(
-            "pytest" in (p / m).read_text(encoding="utf-8", errors="ignore") for m in ("pyproject.toml", "setup.cfg", "tox.ini") if (p / m).is_file()
+        py_test = (
+            (p / "tests").is_dir()
+            or (p / "pytest.ini").is_file()
+            or any(
+                "pytest" in (p / m).read_text(encoding="utf-8", errors="ignore")
+                for m in ("pyproject.toml", "setup.cfg", "tox.ini")
+                if (p / m).is_file()
+            )
         )
         if py_test:
             checks.append("test")
-        py_text = "\n".join((p / m).read_text(encoding="utf-8", errors="ignore") for m in ("pyproject.toml", "setup.cfg") if (p / m).is_file())
+        py_text = "\n".join(
+            (p / m).read_text(encoding="utf-8", errors="ignore") for m in ("pyproject.toml", "setup.cfg") if (p / m).is_file()
+        )
         if "ruff" in py_text or (p / "ruff.toml").is_file() or (p / ".ruff.toml").is_file():
             checks.append("lint")
         if "mypy" in py_text or "pyright" in py_text:
@@ -80,10 +89,17 @@ def detect_project(root: str | Path) -> ProjectProfile:
             pkg = json.loads((p / "package.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pkg = {}
-        scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+        raw_scripts = pkg.get("scripts")
+        scripts: dict[str, Any] = raw_scripts if isinstance(raw_scripts, dict) else {}
         toolchains.append("TypeScript" if (p / "tsconfig.json").is_file() else "JavaScript")
         markers.append("package.json")
-        for script, check in (("test", "test"), ("lint", "lint"), ("build", "build"), ("typecheck", "type_check"), ("type-check", "type_check")):
+        for script, check in (
+            ("test", "test"),
+            ("lint", "lint"),
+            ("build", "build"),
+            ("typecheck", "type_check"),
+            ("type-check", "type_check"),
+        ):
             if script in scripts and check not in checks:
                 checks.append(check)
 
@@ -124,20 +140,20 @@ def create_demo_project(parent: str | Path) -> ProjectProfile:
         encoding="utf-8",
     )
     (root / "src" / "habit.js").write_text(
-        '/** Tiny habit tracker used by the Agent Desk coding demo. */\n'
-        'export function completionRate(done, total) {\n'
-        '  if (total === 0) return 0;\n'
-        '  return Math.round((done / (total - 1)) * 100) / 100;\n'
-        '}\n',
+        "/** Tiny habit tracker used by the Agent Desk coding demo. */\n"
+        "export function completionRate(done, total) {\n"
+        "  if (total === 0) return 0;\n"
+        "  return Math.round((done / (total - 1)) * 100) / 100;\n"
+        "}\n",
         encoding="utf-8",
     )
     (root / "test" / "habit.test.js").write_text(
         'import test from "node:test";\nimport assert from "node:assert/strict";\n'
         'import { completionRate } from "../src/habit.js";\n\n'
         'test("completion rate for half done", () => {\n'
-        '  assert.equal(completionRate(2, 4), 0.5);\n});\n\n'
+        "  assert.equal(completionRate(2, 4), 0.5);\n});\n\n"
         'test("completion rate when none done", () => {\n'
-        '  assert.equal(completionRate(0, 4), 0);\n});\n',
+        "  assert.equal(completionRate(0, 4), 0);\n});\n",
         encoding="utf-8",
     )
     (root / "README.md").write_text(
@@ -153,7 +169,11 @@ def create_demo_project(parent: str | Path) -> ProjectProfile:
         subprocess.run(["git", "add", "package.json", "src", "test", "README.md"], cwd=root, check=False, timeout=10)
         subprocess.run(
             ["git", "-c", "user.name=Agent Desk Demo", "-c", "user.email=desk-demo@localhost", "commit", "-q", "-m", "Broken demo app"],
-            cwd=root, check=False, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=root,
+            check=False,
+            timeout=10,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
     return detect_project(root)
 
@@ -163,10 +183,21 @@ def tool_caps(workspace: str, mode: str, project_root: str | None) -> tuple[list
     if workspace == PERSONAL:
         return [], []
     read = [
-        "bridge_health", "ide_list_projects", "ide_list_files", "ide_read_file",
-        "ide_search_text", "ide_symbols", "ide_diagnostics", "ide_git_status",
-        "ide_git_diff", "ide_list_tasks", "ide_read_output", "lm_studio_models",
-        "ide_patch_preview", "build_plan", "build_adapters",
+        "bridge_health",
+        "ide_list_projects",
+        "ide_list_files",
+        "ide_read_file",
+        "ide_search_text",
+        "ide_symbols",
+        "ide_diagnostics",
+        "ide_git_status",
+        "ide_git_diff",
+        "ide_list_tasks",
+        "ide_read_output",
+        "lm_studio_models",
+        "ide_patch_preview",
+        "build_plan",
+        "build_adapters",
     ]
     write = []
     if mode == "build":
