@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -27,6 +30,7 @@ from ...service import Service
 from ...workspace import ProjectProfile
 from ..widgets import Badge, FunctionWorker, SectionLabel, clear_layout
 from .common import _header, _scroll, _spawn
+from .updates import ReleaseNotesDialog
 
 
 class SetupDialog(QDialog):
@@ -407,6 +411,8 @@ class SetupDialog(QDialog):
                 "A check result is marked VERIFIED only after a real build_run exits successfully; a provider is LIVE only after a real request succeeds; failed checks stay failed with their error.",
             ),
         ]
+        lay.addWidget(self._build_storage_card())
+        lay.addWidget(self._build_diagnostics_card())
         for head, body in points:
             card = QFrame()
             card.setObjectName("inspectorCard")
@@ -423,6 +429,189 @@ class SetupDialog(QDialog):
             lay.addWidget(card)
         lay.addStretch(1)
         return _scroll(content)
+
+    def _build_storage_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("inspectorCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(6)
+        head = QLabel("Storage cleanup")
+        head.setObjectName("h3")
+        cl.addWidget(head)
+        note = QLabel("Remove old timeline events, artifacts, and patch records for one workspace. Conversations and messages stay.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        cl.addWidget(note)
+        row = QHBoxLayout()
+        self.storage_workspace_combo = QComboBox()
+        for ws in WORKSPACES:
+            self.storage_workspace_combo.addItem(ws.title(), ws)
+        self.storage_workspace_combo.setAccessibleName("Workspace for storage cleanup")
+        row.addWidget(self.storage_workspace_combo)
+        row.addWidget(QLabel("Older than"))
+        self.storage_days_spin = QSpinBox()
+        self.storage_days_spin.setRange(1, 3650)
+        self.storage_days_spin.setValue(30)
+        self.storage_days_spin.setSuffix(" days")
+        self.storage_days_spin.setAccessibleName("Activity age in days")
+        row.addWidget(self.storage_days_spin)
+        self.clear_old_activity_btn = QPushButton("Clear old activity")
+        self.clear_old_activity_btn.setObjectName("ghost")
+        self.clear_old_activity_btn.setAccessibleName("Clear old activity")
+        self.clear_old_activity_btn.clicked.connect(self._clear_old_activity)
+        row.addWidget(self.clear_old_activity_btn)
+        row.addStretch(1)
+        cl.addLayout(row)
+        self.maintenance_status = QLabel("")
+        self.maintenance_status.setObjectName("faint")
+        self.maintenance_status.setWordWrap(True)
+        cl.addWidget(self.maintenance_status)
+        return card
+
+    def _build_diagnostics_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("inspectorCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(6)
+        head = QLabel("Diagnostics, release notes, and updates")
+        head.setObjectName("h3")
+        cl.addWidget(head)
+        self._update_url = ""
+        row = QHBoxLayout()
+        self.export_diagnostics_btn = QPushButton("Export diagnostics")
+        self.export_diagnostics_btn.setObjectName("ghost")
+        self.export_diagnostics_btn.setAccessibleName("Export redacted diagnostics report")
+        self.export_diagnostics_btn.clicked.connect(self._export_diagnostics)
+        row.addWidget(self.export_diagnostics_btn)
+        self.copy_env_btn = QPushButton("Copy environment summary")
+        self.copy_env_btn.setObjectName("ghost")
+        self.copy_env_btn.setAccessibleName("Copy environment summary")
+        self.copy_env_btn.clicked.connect(self._copy_environment_summary)
+        row.addWidget(self.copy_env_btn)
+        row.addStretch(1)
+        cl.addLayout(row)
+        self.diagnostics_status = QLabel("")
+        self.diagnostics_status.setObjectName("faint")
+        self.diagnostics_status.setWordWrap(True)
+        self.diagnostics_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        cl.addWidget(self.diagnostics_status)
+        row2 = QHBoxLayout()
+        self.whats_new_btn = QPushButton("What's new")
+        self.whats_new_btn.setObjectName("ghost")
+        self.whats_new_btn.setAccessibleName("Open release notes")
+        self.whats_new_btn.clicked.connect(self._open_release_notes)
+        row2.addWidget(self.whats_new_btn)
+        self.check_updates_btn = QPushButton("Check for updates")
+        self.check_updates_btn.setObjectName("ghost")
+        self.check_updates_btn.setAccessibleName("Check for a newer release")
+        self.check_updates_btn.clicked.connect(self._check_updates)
+        row2.addWidget(self.check_updates_btn)
+        self.open_update_btn = QPushButton("Open release page")
+        self.open_update_btn.setObjectName("ghost")
+        self.open_update_btn.setAccessibleName("Open the latest release page")
+        self.open_update_btn.clicked.connect(self._open_update_url)
+        self.open_update_btn.setEnabled(False)
+        row2.addWidget(self.open_update_btn)
+        row2.addStretch(1)
+        cl.addLayout(row2)
+        self.update_status = QLabel("Updates are checked only when you press the button. Nothing is auto-installed.")
+        self.update_status.setObjectName("faint")
+        self.update_status.setWordWrap(True)
+        self.update_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        cl.addWidget(self.update_status)
+        return card
+
+    def _clear_old_activity(self) -> None:
+        workspace = self.storage_workspace_combo.currentData() or PERSONAL
+        days = int(self.storage_days_spin.value())
+        answer = QMessageBox.question(
+            self,
+            "Clear old activity",
+            f"Delete timeline events, artifacts, and patch records older than {days} day(s) in {str(workspace).title()}? "
+            "Conversations and messages are kept.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            counts = self.service.clear_old_activity(str(workspace), older_than_days=days)
+        except Exception as exc:  # noqa: BLE001
+            self.maintenance_status.setText(f"Cleanup failed: {exc}")
+            return
+        message = (
+            f"Cleared {counts.get('events', 0)} event(s), {counts.get('artifacts', 0)} artifact(s), "
+            f"and {counts.get('changes', 0)} change record(s) in {str(workspace).title()}."
+        )
+        self.maintenance_status.setText(message)
+        self.footer_label.setText(message)
+        self.on_changed()
+
+    def _export_diagnostics(self) -> None:
+        try:
+            path = self.service.write_diagnostics()
+        except Exception as exc:  # noqa: BLE001
+            self.diagnostics_status.setText(f"Diagnostics export failed: {exc}")
+            return
+        self.diagnostics_status.setText(f"Diagnostics saved (secrets redacted): {path}")
+        self.footer_label.setText(f"Diagnostics exported to {path}")
+
+    def _copy_environment_summary(self) -> None:
+        try:
+            summary = self.service.environment_summary()
+        except Exception as exc:  # noqa: BLE001
+            self.diagnostics_status.setText(f"Could not build environment summary: {exc}")
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(summary)
+        self.diagnostics_status.setText(f"Environment summary copied to the clipboard ({len(summary)} characters).")
+
+    def _open_release_notes(self) -> None:
+        try:
+            version = self.service.current_version()
+        except Exception:  # noqa: BLE001
+            version = "0.2.0"
+        dlg = ReleaseNotesDialog(version, parent=self)
+        self._release_dialog = dlg
+        dlg.exec()
+
+    def _check_updates(self) -> None:
+        self.check_updates_btn.setEnabled(False)
+        self.update_status.setText("Checking GitHub for the latest published release…")
+        _spawn(self, self.service.check_for_update, self._after_update_check, self._update_error)
+
+    def _after_update_check(self, result: dict[str, Any]) -> None:
+        self.check_updates_btn.setEnabled(True)
+        if not result.get("ok"):
+            self._update_url = ""
+            self.open_update_btn.setEnabled(False)
+            self.update_status.setText(f"Update check failed: {result.get('error') or 'unknown error'}")
+            return
+        if result.get("update_available"):
+            self._update_url = str(result.get("url") or "")
+            self.open_update_btn.setEnabled(bool(self._update_url))
+            latest = str(result.get("latest") or "unknown")
+            current = str(result.get("current") or "")
+            self.update_status.setText(
+                f"Update available: {latest} (current {current}). Download it from the release page; nothing is installed automatically."
+            )
+            self.footer_label.setText(f"Agent Desk {latest} is available.")
+        else:
+            self._update_url = ""
+            self.open_update_btn.setEnabled(False)
+            current = str(result.get("current") or result.get("latest") or "")
+            self.update_status.setText(f"Up to date: Agent Desk {current} is the latest published release.")
+
+    def _update_error(self, message: str) -> None:
+        self.check_updates_btn.setEnabled(True)
+        self._update_url = ""
+        self.open_update_btn.setEnabled(False)
+        self.update_status.setText(f"Update check failed: {message}")
+
+    def _open_update_url(self) -> None:
+        if self._update_url:
+            QDesktopServices.openUrl(QUrl(self._update_url))
 
     # -- actions -------------------------------------------------------------------
     def _tab_changed(self, index: int) -> None:

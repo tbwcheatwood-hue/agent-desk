@@ -718,4 +718,20 @@ QMenu::item {{
 QMenu::item:selected {{
     background: {PALETTE["raised"]};
 }}
+
+/* ---------- keyboard focus visibility ---------- */
+QPushButton:focus, QCheckBox:focus, QRadioButton:focus {{
+    border: 1px solid {PALETTE["copper"]};
+}}
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{
+    border: 1px solid {PALETTE["copper"]};
+}}
+QListWidget:focus, QTreeWidget:focus {{
+    border: 1px solid {PALETTE["copper"]};
+    border-radius: 8px;
+}}
+QTabBar::tab:focus {{
+    color: {PALETTE["text"]};
+    border-bottom: 2px solid {PALETTE["copper"]};
+}}
 """
