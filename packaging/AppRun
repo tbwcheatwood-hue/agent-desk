@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# AppRun entry point for the staged Agent Desk AppDir.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+export PYTHONPATH="$HERE/usr/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$HERE/usr/venv/bin/python" -m agent_desk.app "$@"

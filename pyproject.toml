@@ -1,12 +1,32 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-desk"
 version = "0.1.0"
 description = "Linux-first desktop workspace for Personal and Coding agents on the real Hermes runtime"
+readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "MothMan", email = "349509879+tbwcheatwood-hue@users.noreply.github.com" },
+]
+keywords = ["hermes", "agent", "desktop", "pyside6", "coding-assistant", "mcp", "linux"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: User Interfaces",
+]
 dependencies = [
     "PySide6>=6.8",
     "httpx>=0.27",
@@ -17,10 +37,17 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-qt>=4.4",
+    "ruff>=0.6",
+    "mypy>=1.11",
 ]
 
 [project.scripts]
 agent-desk = "agent_desk.app:main"
+
+[project.urls]
+Homepage = "https://github.com/tbwcheatwood-hue/agent-desk"
+Repository = "https://github.com/tbwcheatwood-hue/agent-desk"
+Issues = "https://github.com/tbwcheatwood-hue/agent-desk/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -28,3 +55,27 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = [".venv", "build", "dist", "docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+ignore_missing_imports = true
+warn_unused_ignores = false
+warn_return_any = false
+allow_redefinition = true
