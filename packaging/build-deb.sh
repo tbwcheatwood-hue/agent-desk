@@ -35,9 +35,18 @@ mkdir -p \
 cp -a "$ROOT_DIR/src" "$STAGE/opt/agent-desk/src"
 cp -a "$ROOT_DIR/assets" "$STAGE/opt/agent-desk/assets"
 cp -a "$ROOT_DIR/packaging" "$STAGE/opt/agent-desk/packaging"
+find "$STAGE/opt/agent-desk/src" -type d \( -name __pycache__ -o -name '*.egg-info' \) -prune -exec rm -rf {} +
 cp "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$ROOT_DIR/pyproject.toml" "$STAGE/opt/agent-desk/"
 cp "$ROOT_DIR/assets/agent-desk.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/agent-desk.svg"
 cp "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$STAGE/usr/share/doc/agent-desk/"
+if [[ -f "$ROOT_DIR/CHANGELOG.md" ]]; then
+  cp "$ROOT_DIR/CHANGELOG.md" "$STAGE/opt/agent-desk/"
+  cp "$ROOT_DIR/CHANGELOG.md" "$STAGE/usr/share/doc/agent-desk/"
+fi
+if [[ -d "$ROOT_DIR/docs" ]]; then
+  cp -a "$ROOT_DIR/docs" "$STAGE/usr/share/doc/agent-desk/docs"
+  find "$STAGE/usr/share/doc/agent-desk/docs" -type f -name '*.png' -delete
+fi
 
 cat > "$STAGE/usr/bin/agent-desk" <<'EOF'
 #!/usr/bin/env bash
@@ -50,6 +59,9 @@ chmod 755 "$STAGE/usr/bin/agent-desk"
 sed -e 's|@EXEC@|agent-desk|g' -e 's|@ICON@|agent-desk|g' \
   "$ROOT_DIR/packaging/agent-desk.desktop.in" > "$STAGE/usr/share/applications/agent-desk.desktop"
 chmod 644 "$STAGE/usr/share/applications/agent-desk.desktop"
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  desktop-file-validate "$STAGE/usr/share/applications/agent-desk.desktop"
+fi
 
 cat > "$STAGE/usr/share/doc/agent-desk/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/

@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# AppRun entry point for the staged Agent Desk AppDir.
+# AppRun entry point for the self-contained Agent Desk AppDir.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-export PYTHONPATH="$HERE/usr/src${PYTHONPATH:+:$PYTHONPATH}"
-exec "$HERE/usr/venv/bin/python" -m agent_desk.app "$@"
+PY="$(find "$HERE/usr/python/bin" -maxdepth 1 \( -type f -o -type l \) -name 'python3.*' ! -name '*-config' 2>/dev/null | sort | head -n 1)"
+if [[ -z "$PY" || ! -x "$PY" ]]; then
+  echo "Agent Desk: bundled Python runtime is missing or not executable under $HERE/usr/python/bin" >&2
+  exit 1
+fi
+
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$HERE/usr/lib/python-packages"
+exec "$PY" -m agent_desk.app "$@"
