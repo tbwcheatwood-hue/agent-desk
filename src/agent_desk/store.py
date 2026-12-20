@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     last_model TEXT NOT NULL DEFAULT '',
-    last_provider TEXT NOT NULL DEFAULT ''
+    last_provider TEXT NOT NULL DEFAULT '',
+    archived INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_conversations_workspace ON conversations(workspace, updated_at DESC);
 
@@ -178,6 +179,17 @@ CREATE TABLE IF NOT EXISTS schedule_log (
     fired_at REAL NOT NULL,
     result TEXT NOT NULL DEFAULT '{}'
 );
+
+CREATE TABLE IF NOT EXISTS tool_permissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    UNIQUE(workspace, tool, scope, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tool_permissions_workspace ON tool_permissions(workspace, created_at DESC);
 """
 
 
@@ -200,6 +212,13 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(conversations)").fetchall()}
+        if "archived" not in columns:
+            conn.execute("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=20)
@@ -231,11 +250,8 @@ class Store:
                 conn.execute("UPDATE conversations SET title=?, updated_at=? WHERE session_id=?", (title, now, session_id))
         return self.get_conversation(session_id)  # type: ignore[return-value]
 
-    def get_conversation(self, session_id: str) -> SessionRef | None:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM conversations WHERE session_id=?", (session_id,)).fetchone()
-        if not row:
-            return None
+    @staticmethod
+    def _conversation(row: sqlite3.Row) -> SessionRef:
         return SessionRef(
             workspace=row["workspace"],
             session_id=row["session_id"],
@@ -244,26 +260,60 @@ class Store:
             updated_at=row["updated_at"],
             last_model=row["last_model"],
             last_provider=row["last_provider"],
+            archived=bool(row["archived"]),
         )
 
-    def list_conversations(self, workspace: str) -> list[SessionRef]:
+    def get_conversation(self, session_id: str) -> SessionRef | None:
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM conversations WHERE workspace=? ORDER BY updated_at DESC", (workspace,)).fetchall()
-        return [
-            SessionRef(
-                workspace=r["workspace"],
-                session_id=r["session_id"],
-                title=r["title"],
-                created_at=r["created_at"],
-                updated_at=r["updated_at"],
-                last_model=r["last_model"],
-                last_provider=r["last_provider"],
+            row = conn.execute("SELECT * FROM conversations WHERE session_id=?", (session_id,)).fetchone()
+        return self._conversation(row) if row else None
+
+    def list_conversations(self, workspace: str, *, include_archived: bool = False, query: str = "") -> list[SessionRef]:
+        clauses = ["workspace=?"]
+        args: list[Any] = [workspace]
+        if not include_archived:
+            clauses.append("archived=0")
+        query = (query or "").strip()
+        if query:
+            clauses.append(
+                "(title LIKE ? ESCAPE '\\' OR session_id IN (SELECT conversation_id FROM messages WHERE content LIKE ? ESCAPE '\\'))"
             )
-            for r in rows
-        ]
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            args.extend([f"%{escaped}%", f"%{escaped}%"])
+        with self._connect() as conn:
+            rows = conn.execute(f"SELECT * FROM conversations WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC", args).fetchall()
+        return [self._conversation(r) for r in rows]
+
+    def rename_conversation(self, session_id: str, title: str) -> SessionRef | None:
+        clean = " ".join((title or "").split()).strip()
+        if not clean:
+            raise ValueError("Conversation title is empty.")
+        with self._connect() as conn:
+            cur = conn.execute("UPDATE conversations SET title=?, updated_at=? WHERE session_id=?", (clean[:120], time.time(), session_id))
+        return self.get_conversation(session_id) if cur.rowcount else None
+
+    def set_conversation_archived(self, session_id: str, archived: bool = True) -> SessionRef | None:
+        with self._connect() as conn:
+            cur = conn.execute("UPDATE conversations SET archived=? WHERE session_id=?", (1 if archived else 0, session_id))
+        return self.get_conversation(session_id) if cur.rowcount else None
+
+    def delete_conversation(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM conversations WHERE session_id=?", (session_id,)).fetchone()
+            if row is None:
+                return False
+            conn.execute("DELETE FROM messages WHERE conversation_id=?", (session_id,))
+            conn.execute("DELETE FROM events WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM approvals WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM artifacts WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM changes WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM runs WHERE conversation_id=?", (session_id,))
+            conn.execute("DELETE FROM tool_permissions WHERE scope='session' AND session_id=?", (session_id,))
+            conn.execute("DELETE FROM conversations WHERE session_id=?", (session_id,))
+        return True
 
     def update_conversation(self, session_id: str, **fields: Any) -> None:
-        allowed = {"title", "updated_at", "last_model", "last_provider"}
+        allowed = {"title", "updated_at", "last_model", "last_provider", "archived"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
             return
@@ -351,6 +401,38 @@ class Store:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM runs WHERE conversation_id=? ORDER BY started_at DESC", (conversation_id,)).fetchall()
         return [dict(r) for r in rows]
+
+    def list_active_runs(self, workspace: str | None = None) -> list[dict[str, Any]]:
+        clauses = ["status NOT IN ('completed', 'failed', 'cancelled')"]
+        args: list[Any] = []
+        if workspace:
+            clauses.append("workspace=?")
+            args.append(workspace)
+        with self._connect() as conn:
+            rows = conn.execute(f"SELECT * FROM runs WHERE {' AND '.join(clauses)} ORDER BY started_at", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def last_user_message_for_run(self, run_id: str) -> str:
+        with self._connect() as conn:
+            row = conn.execute("SELECT content FROM messages WHERE run_id=? AND role='user' ORDER BY id DESC LIMIT 1", (run_id,)).fetchone()
+        return str(row["content"] or "") if row else ""
+
+    def delete_activity_before(self, workspace: str, cutoff: float, *, dry_run: bool = False) -> dict[str, int]:
+        with self._connect() as conn:
+            counts = {
+                "events": conn.execute("SELECT COUNT(*) FROM events WHERE workspace=? AND timestamp<?", (workspace, cutoff)).fetchone()[0],
+                "artifacts": conn.execute(
+                    "SELECT COUNT(*) FROM artifacts WHERE workspace=? AND created_at<?", (workspace, cutoff)
+                ).fetchone()[0],
+                "changes": conn.execute("SELECT COUNT(*) FROM changes WHERE workspace=? AND created_at<?", (workspace, cutoff)).fetchone()[
+                    0
+                ],
+            }
+            if not dry_run:
+                conn.execute("DELETE FROM events WHERE workspace=? AND timestamp<?", (workspace, cutoff))
+                conn.execute("DELETE FROM artifacts WHERE workspace=? AND created_at<?", (workspace, cutoff))
+                conn.execute("DELETE FROM changes WHERE workspace=? AND created_at<?", (workspace, cutoff))
+        return {k: int(v) for k, v in counts.items()}
 
     def add_event(self, event: RunEvent | dict[str, Any]) -> int:
         ev = event.to_dict() if isinstance(event, RunEvent) else dict(event)
@@ -444,9 +526,16 @@ class Store:
         return self._approval(row) if row else None
 
     def list_approvals(
-        self, *, run_id: str | None = None, workspace: str | None = None, pending_only: bool = False
+        self,
+        *,
+        run_id: str | None = None,
+        workspace: str | None = None,
+        pending_only: bool = False,
+        limit: int | None = None,
+        newest_first: bool = False,
     ) -> list[ApprovalRequest]:
-        clauses, args = [], []
+        clauses: list[str] = []
+        args: list[Any] = []
         if run_id:
             clauses.append("run_id=?")
             args.append(run_id)
@@ -456,9 +545,63 @@ class Store:
         if pending_only:
             clauses.append("status='pending'")
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        order = "DESC" if newest_first else "ASC"
+        sql = f"SELECT * FROM approvals{where} ORDER BY created_at {order}"
+        if limit is not None and limit > 0:
+            sql += " LIMIT ?"
+            args.append(int(limit))
         with self._connect() as conn:
-            rows = conn.execute(f"SELECT * FROM approvals{where} ORDER BY created_at", args).fetchall()
+            rows = conn.execute(sql, args).fetchall()
         return [self._approval(r) for r in rows]
+
+    # -- saved tool permissions -----------------------------------------------------
+    def add_tool_permission(self, workspace: str, tool: str, scope: str, session_id: str = "") -> dict[str, Any]:
+        if scope not in ("session", "always"):
+            raise ValueError("Tool permission scope must be 'session' or 'always'.")
+        sid = session_id if scope == "session" else ""
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO tool_permissions(workspace, tool, scope, session_id, created_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(workspace, tool, scope, session_id) DO UPDATE SET created_at=excluded.created_at",
+                (workspace, tool, scope, sid, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM tool_permissions WHERE workspace=? AND tool=? AND scope=? AND session_id=?",
+                (workspace, tool, scope, sid),
+            ).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def list_tool_permissions(self, workspace: str | None = None) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if workspace:
+                rows = conn.execute(
+                    "SELECT * FROM tool_permissions WHERE workspace=? ORDER BY created_at DESC, id DESC", (workspace,)
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM tool_permissions ORDER BY created_at DESC, id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def revoke_tool_permission(self, permission_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM tool_permissions WHERE id=?", (int(permission_id),))
+        return cur.rowcount > 0
+
+    def find_tool_permission(self, workspace: str, tool: str, session_id: str = "") -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM tool_permissions WHERE workspace=? AND tool=? "
+                "AND (scope='always' OR (scope='session' AND session_id=?)) "
+                "ORDER BY CASE scope WHEN 'always' THEN 0 ELSE 1 END, created_at DESC LIMIT 1",
+                (workspace, tool, session_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def clear_session_tool_permissions(self, session_id: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM tool_permissions WHERE scope='session' AND session_id=?", (session_id,))
+        return int(cur.rowcount)
 
     @staticmethod
     def _approval(row: sqlite3.Row) -> ApprovalRequest:

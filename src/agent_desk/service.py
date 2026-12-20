@@ -44,6 +44,7 @@ from .services import (
     TERMINAL_RUN_STATUSES,
     ArtifactMixin,
     ConversationMixin,
+    DiagnosticsMixin,
     ExtractionMixin,
     HandoffMixin,
     MemoryMixin,
@@ -74,6 +75,7 @@ class Service(
     SkillMixin,
     ScheduleMixin,
     HandoffMixin,
+    DiagnosticsMixin,
 ):
     """Stateful application service shared by the UI and worker threads."""
 
@@ -104,6 +106,7 @@ __all__ = [
     "CODING_PORT",
     "ChangeRef",
     "ConversationMixin",
+    "DiagnosticsMixin",
     "ExtractionMixin",
     "Handoff",
     "HandoffMixin",

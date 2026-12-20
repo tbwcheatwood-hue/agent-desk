@@ -12,6 +12,7 @@ from .common import (
     _strip_mcp_prefix,
 )
 from .conversations import ConversationMixin
+from .diagnostics import DiagnosticsMixin
 from .extraction import ExtractionMixin
 from .handoff import HandoffMixin
 from .memory import MemoryMixin
@@ -25,6 +26,7 @@ from .workspaces import WorkspaceMixin
 __all__ = [
     "ArtifactMixin",
     "ConversationMixin",
+    "DiagnosticsMixin",
     "ExtractionMixin",
     "HandoffMixin",
     "MemoryMixin",

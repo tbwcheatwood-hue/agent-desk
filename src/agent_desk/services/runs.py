@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import time
 import uuid
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 
 from ..contracts import PERSONAL, ApprovalRequest, RunEvent, WorkspaceScope
-from ..hermes import HermesClient, HermesError, HermesStreamLost, normalize_hermes_event
+from ..hermes import HermesClient, HermesError, HermesStreamLost, normalize_hermes_event, redact_text
+from ..paths import _atomic_write
 from .common import TERMINAL_RUN_STATUSES, _short, _strip_mcp_prefix
 from .context import ServiceContext
 
@@ -87,6 +90,125 @@ class RunMixin(ServiceContext):
     @staticmethod
     def _logical_tool_name(name: str) -> str:
         return _strip_mcp_prefix(name)
+
+    def recover_interrupted_runs(self) -> list[dict[str, Any]]:
+        """Reconcile runs left open by a previous app session without inventing outcomes."""
+        recovered: list[dict[str, Any]] = []
+        for run in self.store.list_active_runs():
+            run_id = str(run["id"])
+            workspace = str(run["workspace"])
+            session_id = str(run["conversation_id"])
+            previous_status = str(run["status"])
+            if previous_status == "unknown":
+                # Already recovered earlier; leave its recorded error and event in place.
+                continue
+            remote: dict[str, Any] | None = None
+            error_text = "Agent Desk stopped before Hermes reported a final status."
+            final_status: str | None = None
+            if not run_id.startswith("local-"):
+                try:
+                    state = self.client(workspace).get_run(run_id)
+                    if isinstance(state, dict):
+                        remote = state
+                        remote_status = str(state.get("status") or "")
+                        if remote_status in TERMINAL_RUN_STATUSES:
+                            final_status = remote_status
+                        else:
+                            error_text = (
+                                "Agent Desk stopped before Hermes reported a final status; Hermes reports "
+                                f"'{remote_status or 'unknown'}' at startup."
+                            )
+                except Exception as exc:  # noqa: BLE001 - keep startup non-blocking
+                    error_text = f"Agent Desk stopped before Hermes reported a final status ({type(exc).__name__}: {exc})."
+            now = time.time()
+            output = ""
+            status = final_status or "unknown"
+            if final_status:
+                output = str((remote or {}).get("output") or (remote or {}).get("final_response") or "")
+                raw_rt = (remote or {}).get("runtime")
+                runtime = raw_rt if isinstance(raw_rt, dict) else {}
+                served = str(runtime.get("model") or runtime.get("served_model") or (remote or {}).get("model") or "")
+                worker = str((remote or {}).get("worker") or runtime.get("worker") or "worker not reported")
+                remote_error = (remote or {}).get("error")
+                if isinstance(remote_error, str) and remote_error:
+                    error = remote_error
+                elif status == "failed":
+                    error = "Hermes reported that the run failed."
+                else:
+                    error = ""
+                self.store.update_run(
+                    run_id,
+                    status=status,
+                    ended_at=(remote or {}).get("ended_at") or now,
+                    error=error,
+                    outcome_known=1,
+                    output=output,
+                    served_model=served,
+                    worker=worker,
+                )
+            else:
+                error = error_text
+                self.store.update_run(run_id, status="unknown", ended_at=now, error=error, outcome_known=0)
+            denied = 0
+            for req in self.store.list_approvals(run_id=run_id, pending_only=True):
+                try:
+                    self.store.update_approval(
+                        req.id,
+                        status="denied",
+                        decision="deny",
+                        decided_at=now,
+                        error="Run recovered after Agent Desk restart; pending approval denied.",
+                    )
+                    denied += 1
+                except Exception:  # noqa: BLE001
+                    pass
+            summary = (
+                f"Recovered interrupted run {run_id[-12:]}: {status}."
+                if status != "unknown"
+                else f"Recovered interrupted run {run_id[-12:]}: final outcome is unknown."
+            )
+            self.store.add_event(
+                RunEvent(
+                    run_id=run_id,
+                    session_id=session_id,
+                    workspace=workspace,
+                    kind="runtime_event",
+                    summary=summary,
+                    data={
+                        "recovered": True,
+                        "previous_status": previous_status,
+                        "status": status,
+                        "error": redact_text(error),
+                        "denied_approvals": denied,
+                    },
+                )
+            )
+            existing = self.store.list_messages(session_id)
+            has_assistant = any(m.get("run_id") == run_id and m.get("role") == "assistant" and m.get("content") for m in existing)
+            if not has_assistant:
+                if status == "unknown":
+                    note = "Agent Desk restarted while this run was active. The final outcome is unknown; check the run timeline and retry if needed."
+                elif output:
+                    note = output
+                elif status == "cancelled":
+                    note = "The run was cancelled while Agent Desk was closed."
+                elif status == "failed":
+                    note = f"The run failed: {error or 'Hermes reported a failure.'}"
+                else:
+                    note = "Hermes completed the run but returned no final text."
+                self.store.add_message(session_id, "assistant", note, run_id, {"recovered": True, "status": status})
+            recovered.append(
+                {
+                    "id": run_id,
+                    "session_id": session_id,
+                    "workspace": workspace,
+                    "status": status,
+                    "previous_status": previous_status,
+                    "error": error,
+                    "retry_text": self.store.last_user_message_for_run(run_id),
+                }
+            )
+        return recovered
 
     def start_run(
         self,
@@ -459,6 +581,13 @@ class RunMixin(ServiceContext):
             return req
         if choice not in req.choices:
             raise HermesError(f"Choice '{choice}' is not offered for this request. Allowed: {', '.join(req.choices)}.")
+        permission: dict[str, Any] | None = None
+        dispatch_choice = choice
+        if choice in ("session", "always"):
+            permission = self.store.add_tool_permission(req.workspace, req.tool, choice, req.session_id if choice == "session" else "")
+            # Hermes still asks each time; Agent Desk applies and revokes the local grant.
+            if "once" in req.choices:
+                dispatch_choice = "once"
         client = self.client(req.workspace)
         request_id = req.request_id
         generation = req.execution_generation
@@ -485,8 +614,10 @@ class RunMixin(ServiceContext):
             except HermesError:
                 pass
         try:
-            response = client.respond_approval(req.run_id, choice, request_id=request_id, execution_generation=generation)
+            response = client.respond_approval(req.run_id, dispatch_choice, request_id=request_id, execution_generation=generation)
         except HermesError as exc:
+            if permission is not None:
+                self.store.revoke_tool_permission(int(permission["id"]))
             self.store.update_approval(approval_id, error=str(exc))
             raise
         status = "denied" if choice == "deny" else "approved"
@@ -501,7 +632,69 @@ class RunMixin(ServiceContext):
                 kind="approval_decided",
                 tool=req.tool,
                 summary=f"User chose {choice} for {req.tool}." + (f" {why}" if why else ""),
-                data={"approval_id": approval_id, "choice": choice, "response": response, "note": why},
+                data={
+                    "approval_id": approval_id,
+                    "choice": choice,
+                    "hermes_choice": dispatch_choice,
+                    "permission": permission,
+                    "response": response,
+                    "note": why,
+                },
             )
         )
         return updated
+
+    # -- saved tool permissions and approval audit ----------------------------------
+    def find_tool_permission(self, workspace: str, tool: str, session_id: str = "") -> dict[str, Any] | None:
+        return self.store.find_tool_permission(workspace, tool, session_id)
+
+    def list_tool_permissions(self, workspace: str | None = None) -> list[dict[str, Any]]:
+        return self.store.list_tool_permissions(workspace)
+
+    def revoke_tool_permission(self, permission_id: int) -> bool:
+        return self.store.revoke_tool_permission(permission_id)
+
+    def clear_session_tool_permissions(self, session_id: str) -> int:
+        return self.store.clear_session_tool_permissions(session_id)
+
+    def approval_history(self, workspace: str | None = None, limit: int = 200) -> list[ApprovalRequest]:
+        return self.store.list_approvals(workspace=workspace, limit=max(1, int(limit)), newest_first=True)
+
+    def export_approval_history(self, workspace: str | None = None) -> Path:
+        history = self.approval_history(workspace, limit=1000)
+        permissions = self.list_tool_permissions(workspace)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        lines = [
+            "# Agent Desk approval history",
+            "",
+            f"- generated: {datetime.now().isoformat(timespec='seconds')}",
+            f"- workspace: {workspace or 'all'}",
+            "",
+            "## Saved tool permissions",
+            "",
+        ]
+        if permissions:
+            for grant in permissions:
+                lines.append(
+                    f"- #{grant['id']} · {grant['workspace']} · {grant['tool']} · {grant['scope']} · "
+                    f"session {grant.get('session_id') or 'n/a'} · created {grant['created_at']:.0f}"
+                )
+        else:
+            lines.append("(none)")
+        lines += ["", "## Approval decisions", ""]
+        if history:
+            for item in history:
+                lines.append(
+                    f"- {item.id} · {item.workspace} · {item.tool} · {item.status} · decision {item.decision or 'none'} · "
+                    f"run {item.run_id} · session {item.session_id} · created {item.created_at:.0f}"
+                    + (f" · error {redact_text(item.error)}" if item.error else "")
+                )
+                if item.description:
+                    lines.append(f"  - detail: {_short(redact_text(item.description), 300)}")
+                if item.action:
+                    lines.append(f"  - action: {_short(redact_text(item.action), 300)}")
+        else:
+            lines.append("(none)")
+        target = self.paths.exports_dir / "approvals" / f"approvals-{workspace or 'all'}-{stamp}.md"
+        _atomic_write(target, redact_text("\n".join(lines)) + "\n", 0o600)
+        return target

@@ -28,6 +28,9 @@ class RuntimeMixin(ServiceContext):
     def routes(self, workspace: str) -> list[ProviderRoute]:
         return self.registry.routes(workspace)
 
+    def refresh_provider_route(self, workspace: str, provider_id: str) -> ProviderRoute:
+        return self.registry.refresh_route(workspace, provider_id)
+
     def select_provider(self, workspace: str, provider_id: str, model: str) -> None:
         if provider_id not in ("borg", "lmstudio", "ollama", "openai"):
             raise ValueError(f"Unknown provider: {provider_id}")
