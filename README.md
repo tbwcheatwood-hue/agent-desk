@@ -356,20 +356,22 @@ Tested live on the build machine on 2026-12-20 with Hermes v1.0.7, live Borg `qw
 | Area | Status | Evidence |
 | --- | --- | --- |
 | Personal live run through the real UI worker | **Live tested** | Sent "Reply with exactly: PERSONAL READY" through the MainWindow composer; `RunWorker` → Hermes → Borg returned `PERSONAL READY` (about 1.9 s warm, about 10–13 s cold). Message saved; final-answer artifact created. |
-| Coding Build end-to-end on demo | **Live tested** | 7 real approvals (`ide_list_files`, 3× `ide_read_file`, `ide_patch_preview`, `ide_patch_apply`, `build_run`), patch applied to `src/habit.js`, check `test` exited 0 with 2 tests passing, change `applied`, check artifact `verified=true`, diff unverified, final answer artifact. Total about 55–70 s. |
+| Coding Build end-to-end on demo, clicked through the UI approval dialogs | **Live tested** | Latest run on a fresh isolated home (alternate localhost ports 8660/8661, so the installed app's gateways on 8650/8651 were untouched): clicked `Approve once` in all 7 real approval dialogs (`ide_list_files`, 3× `ide_read_file`, `ide_patch_preview`, `ide_patch_apply`, `build_run`). Patch applied to `src/habit.js`, check `test` exited 0 with 2 tests passing, change `applied`, one check artifact `verified=true`, diff and final answer unverified. Completed in about 45 s. An earlier direct-service run approved 8 calls because the model ran `build_run` once before the patch and again after it. |
 | Coding Ask read-only | **Live tested** | Read source and test files through `mcp__tim_bridge__ide_read_file`, returned a correct answer, made no changes. This run used the earlier Python demo before the demo changed to Node.js. |
 | Live setup checks | **Live tested** | Personal: Hermes API and provider LIVE. Coding: Hermes 8651, provider models LIVE, Bridge handshake with 33 tools and a real README read; in Ask mode a denied write was refused with `READ_ONLY`. In Build the probe reports `read-only=false, denied write refused (not tested)` because writes are enabled. |
-| Stop run | **Live tested, one follow-up not re-run** | Stopping during the first approval cancelled the Hermes run (`status cancelled`), left `README.md` unchanged, and created no changes. `Service.stop_run` was then changed to always deny pending approvals instead of skipping them; that follow-up was not re-tested against a live run. |
+| Stop run while an approval is pending | **Live tested** | In a fresh Coding Build conversation, the Stop button was clicked while an `ide_read_file` approval dialog was open. The stored approval changed to `denied` (decision `deny`), the Hermes run ended `cancelled`, the approval dialog closed, `README.md` was byte-identical before and after, and no changes were created. This re-test covers the pending-approval denial path. |
 | Memory | **Live tested + unit tested** | Approving a Personal entry writes `personal/memories/MEMORY.md`; Coding stays empty while sharing is off and contains the entry when sharing is on; turning sharing off restores empty. Pending and rejected entries are not written. |
 | Skills | **Live tested + unit tested** | Installed "Readiness Checker" to both homes; Verify via live Borg returned PASS in 1.8 s (`SKILL READY`), status `verified`. |
 | Context handoff | **Live tested + unit tested** | Created a new Personal conversation from a Coding handoff containing only the reviewed brief. Unit test proves an earlier private source message and unchecked memory do not cross. |
 | Schedules (Hermes cron) | **Live tested** | Job `1e9d82e4e9f1` in the live Personal profile (`in 2m`, one-shot, local delivery). Manual run completed (`last_status ok`, delivery `nothing sent`). The due run fired at 01:04:27; Hermes history shows two completed entries total (one manual, one due). Final state `completed`, repeat `1/1`, `next_run_at: null`. No repeated firing observed. |
 | UI rendering | **Offscreen only** | MainWindow, Setup dialog, and tabs were rendered offscreen and captured in `docs/screenshots/`. Not viewed on a physical display. |
-| Approval dialog with a live approval click | **Not live tested** | Dialog structure and choices are covered by an offscreen unit test; live approvals were exercised through `Service` and the Hermes API, not by clicking this dialog in a real run. |
+| Approval dialog with a live approval click | **Live tested (offscreen)** | Seven real approval dialogs were shown and answered with `Approve once` in the isolated Build run above; the Stop test also closed a live approval dialog through the Stop button. The dialog was rendered offscreen, not on a physical display. |
 | Undo button / `ide_patch_undo` | **Not live tested** | Implemented through the Bridge tool and shown in Changes; no live undo run was performed. |
 | Memory / Skills / Schedules / Handoff dialogs | **Not clicked through live** | Backend operations are live tested; these dialogs were structurally exercised in tests, not used end-to-end on screen. |
 | OpenAI, LM Studio, Ollama live completions | **Not live tested** | Implemented with explicit selection and no fallback. OpenAI key storage (session vs profile `.env` 0600) is unit tested with a placeholder key; no real completion was run against these three providers. Ollama was not listening. |
 | Automated tests | **Passing** | 19 passing tests: contract invariants, workspace isolation, project validation, mode/tool gating, per-workspace provider selection, key storage, memory files/sharing, skill install/verify/delete, handoff boundary, Hermes tool-result unwrapping, diff/check/artifact extraction (fixture client), and offscreen UI tests. |
+
+Both live tests in this round used a fresh isolated test home and alternate localhost ports 8660/8661, because the installed app was open on the default ports 8650/8651. The installed app's gateways and data were not touched.
 
 ## Known limitations
 
@@ -428,4 +430,6 @@ This removes the launchers and Agent Desk data (conversations, memories, skills,
 
 ## License
 
-No license file is included yet. Add one before redistributing or accepting contributions.
+MIT License. See [LICENSE](LICENSE).
+
+Copyright (c) 2026 MothMan.
