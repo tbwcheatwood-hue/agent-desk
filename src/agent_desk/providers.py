@@ -167,6 +167,13 @@ class ProviderRegistry:
                 return route
         return None
 
+    def refresh_route(self, workspace: str, provider_id: str) -> ProviderRoute:
+        """Drop the cached route and re-probe the provider's model list."""
+        if provider_id not in PROVIDER_ORDER:
+            raise ValueError(f"Unknown provider: {provider_id}")
+        self._cache.get(workspace, {}).pop(provider_id, None)
+        return self.test_provider(provider_id, workspace, completion=False)
+
     def _headers(self, provider_id: str, workspace: str) -> tuple[dict[str, str], str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if provider_id == "borg":

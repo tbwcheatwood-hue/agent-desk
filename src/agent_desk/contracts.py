@@ -119,6 +119,7 @@ class SessionRef:
     updated_at: float = 0.0
     last_model: str = ""
     last_provider: str = ""
+    archived: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return _dict(asdict(self))
