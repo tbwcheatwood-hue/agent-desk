@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Agent Desk
+GenericName=Personal and Coding Agent Workspace
+Comment=Personal and Coding workspaces driven by the real local Hermes runtime
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Development;
+Keywords=hermes;agent;coding;personal;
+StartupNotify=true
+StartupWMClass=agent-desk

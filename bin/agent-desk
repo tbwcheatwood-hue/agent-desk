@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Launch Agent Desk from this checkout using its local virtual environment.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+PY="${AGENT_DESK_PYTHON:-$HERE/.venv/bin/python}"
+
+if [[ ! -x "$PY" ]]; then
+  echo "Agent Desk: Python environment not found at $PY" >&2
+  echo "Create it once with: python3 -m venv \"$HERE/.venv\" && \"$HERE/.venv/bin/pip\" install -e \"$HERE\"" >&2
+  exit 1
+fi
+
+export PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PY" -m agent_desk.app "$@"
