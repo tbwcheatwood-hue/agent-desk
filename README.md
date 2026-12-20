@@ -51,6 +51,7 @@ Full list: [CHANGELOG.md](CHANGELOG.md).
 | `Ctrl+N` | New conversation |
 | `Ctrl+F` | Focus conversation search |
 | `Ctrl+1` … `Ctrl+4` | Conversation, Run Timeline, Changes, Artifacts |
+| `Ctrl+,` | Setup and live checks |
 | `F1` | Keyboard shortcuts |
 
 ## Screenshots
@@ -105,7 +106,7 @@ The AppImage bundles a standalone Python runtime and dependencies; it does not u
 ## First use
 
 1. Open **Setup & live checks**. Each status comes from a real call to Hermes, the selected provider, and (for Coding) Tim's MCP Bridge.
-2. Pick a provider and model in the top bar. Use **Test** for a real provider check and **↻** to refresh models. Choices are independent per workspace.
+2. Pick a provider and model in the top bar. Use **Test** for a real provider check and **Refresh models** to re-read the model list. Choices are independent per workspace.
 3. In Coding, choose one project folder or **Use demo project**, tick the named checks Build may run, and select **Ask**, **Plan**, or **Build**.
 4. Send a message. Use **■ Stop run** to cancel. In Build, review each approval dialog before the Bridge acts.
 5. Use **Memory**, **Skills**, **Schedules**, **Context handoff**, and **Approvals & permissions** from the left rail.

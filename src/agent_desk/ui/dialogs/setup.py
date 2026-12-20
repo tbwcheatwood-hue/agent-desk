@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...contracts import CODING, PERSONAL, WORKSPACES, ServiceCheck
+from ...paths import APP_VERSION
 from ...providers import PROVIDER_LABELS
 from ...service import Service
 from ...workspace import ProjectProfile
@@ -571,7 +572,7 @@ class SetupDialog(QDialog):
         try:
             version = self.service.current_version()
         except Exception:  # noqa: BLE001
-            version = "0.2.0"
+            version = APP_VERSION
         dlg = ReleaseNotesDialog(version, parent=self)
         self._release_dialog = dlg
         dlg.exec()

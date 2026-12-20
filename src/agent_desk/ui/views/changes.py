@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..widgets import Badge, _mono_edit, _scroll, clear_layout
 
-_HUNK_RE = re.compile(r"^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
+_HUNK_RE = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@")
 
 
 def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
@@ -35,9 +35,20 @@ def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
     pending_old = ""
     old_line: int | None = None
     new_line: int | None = None
+    in_hunk = False
+    old_remaining = new_remaining = 0
     raw_lines = str(diff or "").splitlines()
     if not any(line.strip() for line in raw_lines):
         return []
+
+    def consume(old_consumed: bool, new_consumed: bool) -> None:
+        nonlocal in_hunk, old_remaining, new_remaining
+        if old_consumed:
+            old_remaining = max(0, old_remaining - 1)
+        if new_consumed:
+            new_remaining = max(0, new_remaining - 1)
+        in_hunk = old_remaining > 0 or new_remaining > 0
+
     for raw in raw_lines:
         if raw.startswith("diff --git "):
             parts = raw.split()
@@ -45,11 +56,16 @@ def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
             current = {"path": name, "lines": []}
             files.append(current)
             old_line = new_line = None
+            in_hunk = False
+            old_remaining = new_remaining = 0
             continue
-        if raw.startswith("--- "):
+        # Inside a hunk a removed line whose content starts with "-- " looks
+        # like "--- " and an added line starting with "++ " looks like "+++ ".
+        # Only treat those prefixes as file headers outside an active hunk.
+        if not in_hunk and raw.startswith("--- "):
             pending_old = raw[4:].split("\t", 1)[0].strip()
             continue
-        if raw.startswith("+++ "):
+        if not in_hunk and raw.startswith("+++ "):
             path = raw[4:].split("\t", 1)[0].strip()
             path = path[2:] if path.startswith("b/") else path
             if current is None or current["lines"]:
@@ -59,6 +75,7 @@ def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
             elif not current.get("path"):
                 current["path"] = path
             old_line = new_line = None
+            in_hunk = False
             continue
         match = _HUNK_RE.match(raw)
         if match:
@@ -66,7 +83,10 @@ def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
                 current = {"path": "diff", "lines": []}
                 files.append(current)
             old_line = int(match.group(1))
-            new_line = int(match.group(2))
+            new_line = int(match.group(3))
+            old_remaining = int(match.group(2)) if match.group(2) is not None else 1
+            new_remaining = int(match.group(4)) if match.group(4) is not None else 1
+            in_hunk = True
             current["lines"].append({"kind": "hunk", "old": None, "new": None, "text": raw})
             continue
         if raw.startswith("\\"):
@@ -75,7 +95,7 @@ def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
                 files.append(current)
             current["lines"].append({"kind": "hunk", "old": None, "new": None, "text": raw})
             continue
-        if current is None or old_line is None or new_line is None:
+        if current is None or not in_hunk or old_line is None or new_line is None:
             # Headers and non-hunk metadata are preserved in a fallback section.
             if raw.strip():
                 if current is None:
@@ -86,17 +106,21 @@ def parse_unified_diff(diff: str) -> list[dict[str, Any]]:
         if raw.startswith("+"):
             current["lines"].append({"kind": "+", "old": None, "new": new_line, "text": raw[1:]})
             new_line += 1
+            consume(False, True)
         elif raw.startswith("-"):
             current["lines"].append({"kind": "-", "old": old_line, "new": None, "text": raw[1:]})
             old_line += 1
+            consume(True, False)
         elif raw.startswith(" "):
             current["lines"].append({"kind": " ", "old": old_line, "new": new_line, "text": raw[1:]})
             old_line += 1
             new_line += 1
+            consume(True, True)
         else:
             current["lines"].append({"kind": " ", "old": old_line, "new": new_line, "text": raw})
             old_line += 1
             new_line += 1
+            consume(True, True)
     return files
 
 

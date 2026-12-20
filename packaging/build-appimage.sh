@@ -47,8 +47,8 @@ if [[ -z "$VERSION" ]]; then
   echo "build-appimage: could not read version from pyproject.toml" >&2
   exit 1
 fi
-if [[ ! -f "$ROOT_DIR/packaging/AppRun" || ! -f "$ROOT_DIR/packaging/agent-desk.desktop.in" || ! -f "$ROOT_DIR/assets/agent-desk.svg" ]]; then
-  echo "build-appimage: packaging/AppRun, packaging/agent-desk.desktop.in, and assets/agent-desk.svg are required" >&2
+if [[ ! -f "$ROOT_DIR/packaging/AppRun" || ! -f "$ROOT_DIR/packaging/agent-desk.desktop.in" || ! -f "$ROOT_DIR/assets/agent-desk.svg" || ! -f "$ROOT_DIR/assets/agent-desk.png" ]]; then
+  echo "build-appimage: packaging/AppRun, packaging/agent-desk.desktop.in, and assets/agent-desk.svg/.png are required" >&2
   exit 1
 fi
 
@@ -99,6 +99,7 @@ mkdir -p \
   "$APPDIR/usr/lib/python-packages" \
   "$APPDIR/usr/share/applications" \
   "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+  "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
   "$APPDIR/usr/share/doc/agent-desk"
 
 cp -a "$PY_ROOT" "$APPDIR/usr/python"
@@ -117,6 +118,9 @@ cp "$ROOT_DIR/packaging/AppRun" "$APPDIR/AppRun"
 chmod 755 "$APPDIR/AppRun"
 cp "$ROOT_DIR/assets/agent-desk.svg" "$APPDIR/agent-desk.svg"
 cp "$ROOT_DIR/assets/agent-desk.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/agent-desk.svg"
+# appimagetool needs a top-level PNG named after Icon= to create .DirIcon.
+cp "$ROOT_DIR/assets/agent-desk.png" "$APPDIR/agent-desk.png"
+cp "$ROOT_DIR/assets/agent-desk.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/agent-desk.png"
 sed -e 's|@EXEC@|AppRun|g' -e 's|@ICON@|agent-desk|g' \
   "$ROOT_DIR/packaging/agent-desk.desktop.in" > "$APPDIR/agent-desk.desktop"
 chmod 644 "$APPDIR/agent-desk.desktop"

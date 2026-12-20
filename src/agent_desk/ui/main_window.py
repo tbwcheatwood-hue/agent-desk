@@ -78,6 +78,7 @@ class MainWindow(QMainWindow):
         self._auto_start = auto_start
         self._recovery_started = False
         self._last_recovered: list[dict[str, Any]] = []
+        self._recovery_retry: dict[str, str] = {}
         self._worker_refs: set[FunctionWorker] = set()
         self._last_checks: dict[str, list[ServiceCheck]] = {}
         self._checks_running = False
@@ -453,6 +454,12 @@ class MainWindow(QMainWindow):
 
     def _on_recovered_runs(self, recovered: list[dict[str, Any]]) -> None:
         self._last_recovered = list(recovered or [])
+        self._recovery_retry = {}
+        for entry in self._last_recovered:
+            workspace = str(entry.get("workspace") or "")
+            retry_text = str(entry.get("retry_text") or "")
+            if workspace and retry_text.strip():
+                self._recovery_retry[workspace] = retry_text
         self._refresh_conversations()
         self._refresh_inspector()
         self._refresh_timeline()
@@ -460,12 +467,8 @@ class MainWindow(QMainWindow):
         self._refresh_artifacts()
         if not self._last_recovered:
             return
-        current = [r for r in self._last_recovered if r.get("workspace") == self.workspace]
-        retry_entry = next((r for r in current if str(r.get("retry_text") or "").strip()), None)
         count = len(self._last_recovered)
-        if retry_entry is not None and not self.running:
-            self.composer.setPlainText(str(retry_entry.get("retry_text") or ""))
-            self.composer.setFocus()
+        if self._restore_recovery_retry():
             self.run_status_label.setText(
                 f"Recovered {count} interrupted run(s). Restored your last message to the composer; review it before sending."
             )
@@ -473,6 +476,16 @@ class MainWindow(QMainWindow):
             self.run_status_label.setText(
                 f"Recovered {count} interrupted run(s). Their timeline state was updated; review before starting new work."
             )
+
+    def _restore_recovery_retry(self) -> bool:
+        retry_text = self._recovery_retry.get(self.workspace, "")
+        if not retry_text or self.running:
+            return False
+        self._recovery_retry.pop(self.workspace, None)
+        if not self.composer.toPlainText().strip():
+            self.composer.setPlainText(retry_text)
+        self.composer.setFocus()
+        return True
 
     def _on_recovery_error(self, message: str) -> None:
         self.run_status_label.setText(f"Startup recovery check failed (non-blocking): {message}")
@@ -609,6 +622,8 @@ class MainWindow(QMainWindow):
         self._refresh_changes()
         self._refresh_artifacts()
         self.tabs.setCurrentIndex(0)
+        if self._restore_recovery_retry():
+            self.run_status_label.setText("Restored the last message from an interrupted run in this workspace; review it before sending.")
 
     def _mode_clicked(self, mode: str) -> None:
         if self.running:

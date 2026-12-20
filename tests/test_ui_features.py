@@ -87,6 +87,38 @@ def test_startup_recovery_prefills_composer_and_reports_errors(desk, monkeypatch
     window.close()
 
 
+def test_startup_recovery_retry_restores_when_switching_workspace(desk, monkeypatch):
+    window = MainWindow(desk, auto_start=False)
+    window.show()
+    monkeypatch.setattr(window, "_run_async", _immediate_async)
+    monkeypatch.setattr(
+        desk,
+        "recover_interrupted_runs",
+        lambda: [
+            {
+                "id": "run-coding",
+                "session_id": "s-coding",
+                "workspace": CODING,
+                "status": "unknown",
+                "previous_status": "running",
+                "error": "lost",
+                "retry_text": "fix the failing test",
+            }
+        ],
+    )
+    window._recover_interrupted_runs()
+    assert window.workspace == PERSONAL
+    assert window.composer.toPlainText() == ""
+    assert "review before starting new work" in window.run_status_label.text()
+    assert window._recovery_retry == {CODING: "fix the failing test"}
+
+    window._request_workspace(CODING)
+    assert window.composer.toPlainText() == "fix the failing test"
+    assert "Restored the last message" in window.run_status_label.text()
+    assert window._recovery_retry == {}
+    window.close()
+
+
 def test_conversation_search_all_rows_rename_archive_export_delete(desk, monkeypatch):
     window = MainWindow(desk, auto_start=False)
     window.show()
@@ -213,6 +245,29 @@ def test_unified_diff_parser_and_changes_view_line_numbers(desk):
     assert "2     2 |  same" in numbered
     assert parse_unified_diff("") == []
     assert parse_unified_diff("plain unparsed text")[0]["lines"][0]["text"] == "plain unparsed text"
+
+    edge = (
+        "diff --git a/a.txt b/a.txt\n"
+        "--- a/a.txt\n"
+        "+++ b/a.txt\n"
+        "@@ -1,2 +1,2 @@\n"
+        "--- removed starts with two dashes\n"
+        "+++ added starts with two pluses\n"
+        " context\n"
+        "--- a/b.txt\n"
+        "+++ b/b.txt\n"
+        "@@ -1 +1 @@\n"
+        "-old\n"
+        "+new\n"
+    )
+    edge_parsed = parse_unified_diff(edge)
+    assert [f["path"] for f in edge_parsed] == ["a.txt", "b.txt"]
+    edge_a = edge_parsed[0]["lines"]
+    assert any(line["kind"] == "-" and line["old"] == 1 and line["text"] == "-- removed starts with two dashes" for line in edge_a)
+    assert any(line["kind"] == "+" and line["new"] == 1 and line["text"] == "++ added starts with two pluses" for line in edge_a)
+    assert any(line["kind"] == " " and line["old"] == 2 and line["new"] == 2 for line in edge_a)
+    assert any(line["kind"] == "-" and line["old"] == 1 and line["text"] == "old" for line in edge_parsed[1]["lines"])
+    assert any(line["kind"] == "+" and line["new"] == 1 and line["text"] == "new" for line in edge_parsed[1]["lines"])
 
     desk.demo_project()
     desk.set_enabled_checks(CODING, ["test"])

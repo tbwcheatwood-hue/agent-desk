@@ -30,6 +30,7 @@ mkdir -p \
   "$STAGE/usr/bin" \
   "$STAGE/usr/share/applications" \
   "$STAGE/usr/share/icons/hicolor/scalable/apps" \
+  "$STAGE/usr/share/icons/hicolor/256x256/apps" \
   "$STAGE/usr/share/doc/agent-desk"
 
 cp -a "$ROOT_DIR/src" "$STAGE/opt/agent-desk/src"
@@ -38,6 +39,7 @@ cp -a "$ROOT_DIR/packaging" "$STAGE/opt/agent-desk/packaging"
 find "$STAGE/opt/agent-desk/src" -type d \( -name __pycache__ -o -name '*.egg-info' \) -prune -exec rm -rf {} +
 cp "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$ROOT_DIR/pyproject.toml" "$STAGE/opt/agent-desk/"
 cp "$ROOT_DIR/assets/agent-desk.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/agent-desk.svg"
+cp "$ROOT_DIR/assets/agent-desk.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/agent-desk.png"
 cp "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$STAGE/usr/share/doc/agent-desk/"
 if [[ -f "$ROOT_DIR/CHANGELOG.md" ]]; then
   cp "$ROOT_DIR/CHANGELOG.md" "$STAGE/opt/agent-desk/"
