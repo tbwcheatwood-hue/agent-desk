@@ -28,7 +28,7 @@ class ConversationMixin(ServiceContext):
         if not conv or self.store.list_messages(session_id):
             return
         try:
-            raw = self.client(conv.workspace).session_messages(session_id)
+            raw = self.client(conv.workspace).session_messages(session_id) or []
         except Exception:  # noqa: BLE001
             return
         for m in raw:
@@ -45,7 +45,7 @@ class ConversationMixin(ServiceContext):
 
     def import_hermes_sessions(self, workspace: str) -> int:
         try:
-            sessions = self.client(workspace).list_sessions(100)
+            sessions = self.client(workspace).list_sessions(100) or []
         except Exception:  # noqa: BLE001
             return 0
         count = 0

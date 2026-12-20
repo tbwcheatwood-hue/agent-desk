@@ -141,7 +141,7 @@ class RunMixin(ServiceContext):
         client = self.client(workspace)
         pre_count = 0
         try:
-            pre_count = len(client.session_messages(session_id))
+            pre_count = len(client.session_messages(session_id) or [])
         except Exception:  # noqa: BLE001
             pre_count = 0
 
@@ -415,7 +415,7 @@ class RunMixin(ServiceContext):
         if not result["output"]:
             # Try the session transcript as readback when Hermes keeps the run alive after a dropped stream.
             try:
-                msgs = client.session_messages(session_id) if session_id else []
+                msgs = (client.session_messages(session_id) or []) if session_id else []
                 for m in reversed(msgs):
                     if isinstance(m, dict) and m.get("role") == "assistant" and not m.get("tool_calls"):
                         txt = self._message_text(m.get("content"))

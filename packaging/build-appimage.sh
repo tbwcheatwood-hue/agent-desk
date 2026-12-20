@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage a relocatable AppDir for Agent Desk and build an AppImage when appimagetool is available.
+# Stage a machine-local AppDir for Agent Desk and build an AppImage when appimagetool is available.
 # Requirements: an existing .venv in this checkout (or AGENT_DESK_VENV), Linux x86_64, and
 # appimagetool on PATH (or APPIMAGETOOL=/path/to/appimagetool) to finish the AppImage file.
 # Note: the staged venv uses the local Python interpreter, so build on the oldest distro you target.

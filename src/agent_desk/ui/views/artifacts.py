@@ -20,8 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..dialogs import _mono_edit
-from ..widgets import Badge, SectionLabel
+from ..widgets import Badge, SectionLabel, _mono_edit
 
 
 class ArtifactsView(QWidget):
@@ -102,7 +101,7 @@ class ArtifactsView(QWidget):
         split.setStretchFactor(1, 2)
         lay.addWidget(split, 1)
 
-    def render(self, artifacts: list[dict[str, Any]], workspace: str, session_id: str | None) -> None:  # type: ignore[override]
+    def show_artifacts(self, artifacts: list[dict[str, Any]], workspace: str, session_id: str | None) -> None:
         self._artifacts = list(artifacts)
         self.artifacts_list.blockSignals(True)
         self.artifacts_list.clear()

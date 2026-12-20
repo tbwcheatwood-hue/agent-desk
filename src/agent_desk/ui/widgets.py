@@ -10,14 +10,16 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from ..contracts import PERSONAL
-from .theme import PALETTE, badge_style
+from .theme import PALETTE, badge_style, mono_font
 
 
 def clear_layout(layout) -> None:
@@ -31,6 +33,24 @@ def clear_layout(layout) -> None:
             child = item.layout()
             if child is not None:
                 clear_layout(child)
+
+
+def _mono_edit(text: str = "", *, readonly: bool = True, object_name: str = "code") -> QPlainTextEdit:
+    edit = QPlainTextEdit()
+    edit.setObjectName(object_name)
+    edit.setFont(mono_font(9.5))
+    edit.setPlainText(text)
+    edit.setReadOnly(readonly)
+    edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap if object_name == "code" else QPlainTextEdit.LineWrapMode.WidgetWidth)
+    return edit
+
+
+def _scroll(widget: QWidget) -> QScrollArea:
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(widget)
+    return area
 
 
 class LogoMark(QWidget):

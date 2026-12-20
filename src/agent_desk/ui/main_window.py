@@ -612,7 +612,7 @@ class MainWindow(QMainWindow):
             return
         scope = self._scope()
         sid = self.session_by_workspace.get(self.workspace)
-        self.conversation_view.render(self.workspace, scope, sid, self.service, self._last_checks.get(self.workspace, []))
+        self.conversation_view.show_conversation(self.workspace, scope, sid, self.service, self._last_checks.get(self.workspace, []))
         self.empty_state = self.conversation_view.empty_state
         self._loaded_messages_for = sid
 
@@ -823,17 +823,6 @@ class MainWindow(QMainWindow):
         self.composer.setFocus()
 
     # ------------------------------------------------------------------ inspector
-    def _inspector_card(self, title: str) -> tuple[QFrame, QVBoxLayout]:
-        return self.inspector_view.card(title)
-
-    @staticmethod
-    @staticmethod
-    def _kv(label: str, value: str, *, color: str = "") -> QWidget:
-        return InspectorView.kv(label, value, color=color)
-
-    def _check_for(self, workspace: str, prefix: str) -> ServiceCheck | None:
-        return InspectorView.check_for(self._last_checks.get(workspace, []), prefix)
-
     def _refresh_inspector(self) -> None:
         if not hasattr(self, "inspector_view"):
             return
@@ -846,7 +835,7 @@ class MainWindow(QMainWindow):
             if latest is None or a.run_id == latest.get("id")
         ]
         checks = self._last_checks.get(self.workspace, [])
-        self.inspector_view.render(scope, self.workspace, sid, latest, pending, self.running, checks, self.service.settings)
+        self.inspector_view.show_inspector(scope, self.workspace, sid, latest, pending, self.running, checks, self.service.settings)
 
     # ------------------------------------------------------------------ tabs refresh
     def _tab_changed(self) -> None:
@@ -864,13 +853,13 @@ class MainWindow(QMainWindow):
     def _refresh_timeline(self) -> None:
         sid = self._current_session()
         events = self.service.store.list_events_for_conversation(sid) if sid else []
-        self.timeline_view.render(events, self.workspace, bool(sid))
+        self.timeline_view.show_events(events, self.workspace, bool(sid))
 
     def _refresh_changes(self) -> None:
         sid = self._current_session()
         changes = self.service.changes(self.workspace, sid) if self.workspace == CODING else []
         scope = self._scope() if self.workspace == CODING else None
-        self.changes_view.render(changes, self.workspace, scope, self.running, self._undo_change)
+        self.changes_view.show_changes(changes, self.workspace, scope, self.running, self._undo_change)
 
     def _undo_change(self, change_id: str, change: dict[str, Any]) -> None:
         answer = QMessageBox.question(
@@ -897,7 +886,7 @@ class MainWindow(QMainWindow):
     def _refresh_artifacts(self) -> None:
         sid = self._current_session()
         artifacts = self.service.artifacts(self.workspace, sid)
-        self.artifacts_view.render(artifacts, self.workspace, sid)
+        self.artifacts_view.show_artifacts(artifacts, self.workspace, sid)
         self._artifacts = self.artifacts_view._artifacts
 
     def _select_artifact(self, row: int) -> None:

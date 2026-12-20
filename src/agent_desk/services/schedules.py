@@ -17,7 +17,7 @@ class ScheduleMixin(ServiceContext):
     def list_schedules(self, workspace: str) -> list[dict[str, Any]]:
         client = self.gateways.client(workspace)
         try:
-            jobs = client.list_jobs()
+            jobs = client.list_jobs() or []
         except HermesError:
             raise
         self._maybe_collect_deliveries(workspace, client, jobs)
@@ -29,8 +29,11 @@ class ScheduleMixin(ServiceContext):
         if not name.strip() or not prompt.strip() or not schedule.strip():
             raise ValueError("Schedule needs a name, prompt, and schedule.")
         client = self.gateways.client(workspace)
-        job = client.create_job(
-            name=name.strip(), prompt=prompt.strip(), schedule=schedule.strip(), timezone=_local_tz(), deliver=deliver, repeat=repeat
+        job = (
+            client.create_job(
+                name=name.strip(), prompt=prompt.strip(), schedule=schedule.strip(), timezone=_local_tz(), deliver=deliver, repeat=repeat
+            )
+            or {}
         )
         self.store.add_schedule_log(
             workspace, str(job.get("id") or ""), "created", {"name": name, "schedule": schedule, "next_run_at": job.get("next_run_at")}
@@ -39,13 +42,13 @@ class ScheduleMixin(ServiceContext):
 
     def run_schedule_now(self, workspace: str, job_id: str) -> dict[str, Any]:
         client = self.gateways.client(workspace)
-        job = client.run_job(job_id)
+        job = client.run_job(job_id) or {}
         self.store.add_schedule_log(workspace, job_id, "manual_trigger", {"state": job.get("state"), "next_run_at": job.get("next_run_at")})
         return job
 
     def pause_schedule(self, workspace: str, job_id: str, pause: bool) -> dict[str, Any]:
         client = self.gateways.client(workspace)
-        job = client.pause_job(job_id) if pause else client.resume_job(job_id)
+        job = (client.pause_job(job_id) if pause else client.resume_job(job_id)) or {}
         self.store.add_schedule_log(workspace, job_id, "paused" if pause else "resumed", {"state": job.get("state")})
         return job
 
@@ -109,7 +112,7 @@ class ScheduleMixin(ServiceContext):
             session_id = str(job.get("session_id") or job.get("last_session_id") or delivery.get("session_id") or "")
             if session_id:
                 try:
-                    raw = client.session_messages(session_id)
+                    raw = client.session_messages(session_id) or []
                 except Exception:  # noqa: BLE001
                     raw = []
                 self.store.upsert_conversation(workspace, session_id, f"Scheduled: {job.get('name') or job_id}")

@@ -121,23 +121,23 @@ class HermesClient:
     def capabilities(self) -> dict[str, Any]:
         return self._request("GET", "/v1/capabilities", timeout=8.0)
 
-    def toolsets(self) -> list[dict[str, Any]]:
+    def toolsets(self) -> Any:
         data = self._request("GET", "/v1/toolsets")
-        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])  # type: ignore[return-value]
+        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
 
-    def skills(self) -> list[dict[str, Any]]:
+    def skills(self) -> Any:
         data = self._request("GET", "/v1/skills")
-        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])  # type: ignore[return-value]
+        return data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
 
-    def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
+    def list_sessions(self, limit: int = 100) -> list[Any] | None:
         data = self._request("GET", "/api/sessions", params={"limit": limit})
-        return data.get("data") if isinstance(data, dict) else []  # type: ignore[return-value]
+        return data.get("data") if isinstance(data, dict) else []
 
-    def session_messages(self, session_id: str, *, include_compacted: bool = False) -> list[dict[str, Any]]:
+    def session_messages(self, session_id: str, *, include_compacted: bool = False) -> list[Any] | None:
         data = self._request(
             "GET", f"/api/sessions/{session_id}/messages", params={"include_compacted": "true" if include_compacted else "false"}
         )
-        return data.get("data") if isinstance(data, dict) else []  # type: ignore[return-value]
+        return data.get("data") if isinstance(data, dict) else []
 
     def patch_session(self, session_id: str, title: str) -> Any:
         return self._request("PATCH", f"/api/sessions/{session_id}", json_body={"title": title[:120]})
@@ -210,17 +210,17 @@ class HermesClient:
             raise HermesStreamLost(f"{type(exc).__name__}: {exc}") from exc
 
     # -- jobs (Hermes scheduler) ----------------------------------------------------
-    def list_jobs(self) -> list[dict[str, Any]]:
+    def list_jobs(self) -> list[Any] | None:
         data = self._request("GET", "/api/jobs", params={"include_disabled": "true"})
-        return data.get("jobs") if isinstance(data, dict) else []  # type: ignore[return-value]
+        return data.get("jobs") if isinstance(data, dict) else []
 
-    def get_job(self, job_id: str) -> dict[str, Any]:
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
         data = self._request("GET", f"/api/jobs/{job_id}")
-        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
+        return data.get("job") if isinstance(data, dict) else {}
 
     def create_job(
         self, *, name: str, prompt: str, schedule: str, timezone: str, deliver: str = "local", repeat: int | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         body: dict[str, Any] = {
             "name": name,
             "prompt": prompt,
@@ -231,26 +231,26 @@ class HermesClient:
         if repeat is not None:
             body["repeat"] = int(repeat)
         data = self._request("POST", "/api/jobs", json_body=body)
-        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
+        return data.get("job") if isinstance(data, dict) else {}
 
-    def update_job(self, job_id: str, **fields: Any) -> dict[str, Any]:
+    def update_job(self, job_id: str, **fields: Any) -> dict[str, Any] | None:
         data = self._request("PATCH", f"/api/jobs/{job_id}", json_body=fields)
-        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
+        return data.get("job") if isinstance(data, dict) else {}
 
     def delete_job(self, job_id: str) -> Any:
         return self._request("DELETE", f"/api/jobs/{job_id}")
 
-    def pause_job(self, job_id: str) -> dict[str, Any]:
+    def pause_job(self, job_id: str) -> dict[str, Any] | None:
         data = self._request("POST", f"/api/jobs/{job_id}/pause", json_body={})
-        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
+        return data.get("job") if isinstance(data, dict) else {}
 
-    def resume_job(self, job_id: str) -> dict[str, Any]:
+    def resume_job(self, job_id: str) -> dict[str, Any] | None:
         data = self._request("POST", f"/api/jobs/{job_id}/resume", json_body={})
-        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
+        return data.get("job") if isinstance(data, dict) else {}
 
-    def run_job(self, job_id: str) -> dict[str, Any]:
+    def run_job(self, job_id: str) -> dict[str, Any] | None:
         data = self._request("POST", f"/api/jobs/{job_id}/run", json_body={})
-        return data.get("job") if isinstance(data, dict) else {}  # type: ignore[return-value]
+        return data.get("job") if isinstance(data, dict) else {}
 
 
 def _norm_failed(raw: dict[str, Any]) -> str:

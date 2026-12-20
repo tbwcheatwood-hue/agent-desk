@@ -8,9 +8,8 @@ from typing import Any, Callable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..dialogs import _scroll
 from ..theme import mono_font
-from ..widgets import Badge, clear_layout
+from ..widgets import Badge, _scroll, clear_layout
 
 
 class TimelineView(QWidget):
@@ -41,7 +40,7 @@ class TimelineView(QWidget):
         self.timeline_scroll = _scroll(self.timeline_host)
         lay.addWidget(self.timeline_scroll, 1)
 
-    def render(self, events: list[dict[str, Any]], workspace: str, has_session: bool) -> None:  # type: ignore[override]
+    def show_events(self, events: list[dict[str, Any]], workspace: str, has_session: bool) -> None:
         clear_layout(self.timeline_layout)
         self.timeline_hint.setText(
             f"{len(events)} event(s) from real Hermes runs in this {workspace.title()} conversation. "

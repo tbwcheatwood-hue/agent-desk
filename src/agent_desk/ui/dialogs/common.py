@@ -5,21 +5,13 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QPlainTextEdit,
-    QPushButton,
-    QScrollArea,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
-from ..theme import mono_font
 from ..widgets import FunctionWorker
+from ..widgets import _mono_edit as _mono_edit
+from ..widgets import _scroll as _scroll
+
+__all__ = ["_header", "_mono_edit", "_scroll", "_spawn"]
 
 
 def _spawn(
@@ -76,21 +68,3 @@ def _header(dialog: QDialog, title: str, subtitle: str) -> QVBoxLayout:
     top.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
     root.addLayout(top)
     return root
-
-
-def _mono_edit(text: str = "", *, readonly: bool = True, object_name: str = "code") -> QPlainTextEdit:
-    edit = QPlainTextEdit()
-    edit.setObjectName(object_name)
-    edit.setFont(mono_font(9.5))
-    edit.setPlainText(text)
-    edit.setReadOnly(readonly)
-    edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap if object_name == "code" else QPlainTextEdit.LineWrapMode.WidgetWidth)
-    return edit
-
-
-def _scroll(widget: QWidget) -> QScrollArea:
-    area = QScrollArea()
-    area.setWidgetResizable(True)
-    area.setFrameShape(QFrame.Shape.NoFrame)
-    area.setWidget(widget)
-    return area

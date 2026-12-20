@@ -16,8 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..dialogs import _mono_edit, _scroll
-from ..widgets import Badge, clear_layout
+from ..widgets import Badge, _mono_edit, _scroll, clear_layout
 
 
 class ChangesView(QWidget):
@@ -47,7 +46,7 @@ class ChangesView(QWidget):
         self.changes_layout.setSpacing(12)
         lay.addWidget(_scroll(self.changes_host), 1)
 
-    def render(  # type: ignore[override]
+    def show_changes(
         self,
         changes: list[dict[str, Any]],
         workspace: str,

@@ -45,7 +45,7 @@ class SetupCheckMixin(ServiceContext):
             if hermes.ok:
                 # Feature-detect jobs explicitly instead of assuming they exist.
                 try:
-                    jobs = client.list_jobs()
+                    jobs = client.list_jobs() or []
                     hermes.data.setdefault("capabilities", {})
                     hermes.detail = (
                         f"Hermes Runs API passed on 127.0.0.1:{scope.port}: submit, events, status and stop are live. "

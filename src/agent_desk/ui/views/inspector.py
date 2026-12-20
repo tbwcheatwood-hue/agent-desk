@@ -9,9 +9,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 
 from ...contracts import CODING, PERSONAL, ServiceCheck
 from ...providers import PROVIDER_LABELS
-from ..dialogs import _scroll
 from ..theme import PALETTE
-from ..widgets import Badge, Dot, SectionLabel, clear_layout
+from ..widgets import Badge, Dot, SectionLabel, _scroll, clear_layout
 
 
 class InspectorView(QFrame):
@@ -81,7 +80,7 @@ class InspectorView(QFrame):
                 return c
         return None
 
-    def render(  # type: ignore[override]
+    def show_inspector(
         self,
         scope: Any,
         workspace: str,

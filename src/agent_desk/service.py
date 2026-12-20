@@ -86,7 +86,6 @@ class Service(
         self.gateways = HermesGatewayManager(self.paths, self.settings, self.scope)
         self._gateway_lock = threading.RLock()
         self._stop_flags: dict[str, bool] = {}
-        self._run_locks: dict[str, threading.Lock] = {}
         self._delivery_seen: dict[str, str] = {}
 
     # -- cleanup ---------------------------------------------------------------------

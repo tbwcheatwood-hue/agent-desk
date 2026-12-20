@@ -66,7 +66,7 @@ class ExtractionMixin(ServiceContext):
     def _post_process_run(self, scope: WorkspaceScope, session_id: str, run_id: str, pre_count: int, output: str, status: str) -> None:
         workspace = scope.workspace
         client = self.client(workspace)
-        messages = client.session_messages(session_id)
+        messages = client.session_messages(session_id) or []
         fresh = messages[pre_count:] if pre_count <= len(messages) else messages
         call_map: dict[str, list[tuple[str, Any]]] = {}
         for m in fresh:

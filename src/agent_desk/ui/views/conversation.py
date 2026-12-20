@@ -130,7 +130,7 @@ class ConversationView(QWidget):
     def _submitted(self) -> None:
         self._on_send()
 
-    def render(  # type: ignore[override]
+    def show_conversation(
         self,
         workspace: str,
         scope: Any,
