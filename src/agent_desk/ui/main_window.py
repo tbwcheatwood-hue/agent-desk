@@ -7,15 +7,18 @@ import time
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication,
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -27,12 +30,15 @@ from PySide6.QtWidgets import (
 from ..contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, RunEvent, ServiceCheck
 from ..providers import PROVIDER_LABELS
 from ..service import Service
+from .controllers import HandoffController, ProviderController, RunController, RunWorker, export_artifact
 from .dialogs import (
-    ApprovalDialog,
     HandoffDialog,
     MemoryDialog,
+    PermissionsDialog,
+    ReleaseNotesDialog,
     SchedulesDialog,
     SetupDialog,
+    ShortcutsDialog,
     SkillsDialog,
 )
 from .theme import PALETTE
@@ -62,52 +68,17 @@ QLabel#pendingApprovalBanner {{ background: {PALETTE["amber_soft"]}; color: {PAL
 """
 
 
-class RunWorker(QThread):
-    """Runs one real Hermes run on a background thread and relays events."""
-
-    event: Any = Signal(object)  # type: ignore[assignment]
-    delta = Signal(str)
-    approval = Signal(object)
-    done = Signal(dict)
-    failed = Signal(str)
-
-    def __init__(self, service: Service, workspace: str, session_id: str, text: str, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.service = service
-        self.workspace = workspace
-        self.session_id = session_id
-        self.text = text
-
-    def run(self) -> None:  # noqa: D401
-        try:
-            result = self.service.start_run(
-                self.workspace,
-                self.session_id,
-                self.text,
-                on_event=self.event.emit,
-                on_delta=self.delta.emit,
-                approval_precheck=self.approval.emit,
-            )
-        except Exception as exc:  # noqa: BLE001 - surfaced in the conversation
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
-            return
-        self.done.emit(result or {})
-
-
 class MainWindow(QMainWindow):
     def __init__(self, service: Service, *, auto_start: bool = True, parent: QWidget | None = None):
         super().__init__(parent)
         self.service = service
         self.workspace = PERSONAL
         self.session_by_workspace: dict[str, str | None] = {PERSONAL: None, CODING: None}
-        self.running = False
-        self._run_worker: RunWorker | None = None
-        self._active_run_id: str | None = None
-        self._stop_requested = False
-        self._live_text = ""
-        self._live_bubble: MessageBubble | None = None
+        self.run_controller = RunController(service)
+        self._auto_start = auto_start
+        self._recovery_started = False
+        self._last_recovered: list[dict[str, Any]] = []
         self._worker_refs: set[FunctionWorker] = set()
-        self._approval_dialogs: dict[str, ApprovalDialog] = {}
         self._last_checks: dict[str, list[ServiceCheck]] = {}
         self._checks_running = False
         self._loaded_messages_for: str | None = None
@@ -116,9 +87,69 @@ class MainWindow(QMainWindow):
         self.resize(1480, 940)
         self._build_ui()
         self._apply_state()
+        self._install_shortcuts()
+        self._configure_tab_order()
         QTimer.singleShot(60, self._startup)
         if auto_start and os.environ.get("AGENT_DESK_AUTOSTART", "1") != "0":
             QTimer.singleShot(250, self._startup_checks)
+            QTimer.singleShot(450, self._maybe_show_whats_new)
+
+    # -- run state compatibility properties ---------------------------------------
+    @property
+    def running(self) -> bool:
+        return self.run_controller.running
+
+    @running.setter
+    def running(self, value: bool) -> None:
+        self.run_controller.running = value
+
+    @property
+    def _run_worker(self) -> RunWorker | None:
+        return self.run_controller._run_worker
+
+    @_run_worker.setter
+    def _run_worker(self, value: RunWorker | None) -> None:
+        self.run_controller._run_worker = value
+
+    @property
+    def _active_run_id(self) -> str | None:
+        return self.run_controller._active_run_id
+
+    @_active_run_id.setter
+    def _active_run_id(self, value: str | None) -> None:
+        self.run_controller._active_run_id = value
+
+    @property
+    def _stop_requested(self) -> bool:
+        return self.run_controller._stop_requested
+
+    @_stop_requested.setter
+    def _stop_requested(self, value: bool) -> None:
+        self.run_controller._stop_requested = value
+
+    @property
+    def _live_text(self) -> str:
+        return self.run_controller._live_text
+
+    @_live_text.setter
+    def _live_text(self, value: str) -> None:
+        self.run_controller._live_text = value
+
+    @property
+    def _live_bubble(self) -> MessageBubble | None:
+        return self.run_controller._live_bubble
+
+    @_live_bubble.setter
+    def _live_bubble(self, value: MessageBubble | None) -> None:
+        self.run_controller._live_bubble = value
+
+    @property
+    def _approval_dialogs(self) -> dict[str, Any]:
+        return self.run_controller._approval_dialogs
+
+    @_approval_dialogs.setter
+    def _approval_dialogs(self, value: dict[str, Any]) -> None:
+        self.run_controller._approval_dialogs = value
 
     # ------------------------------------------------------------------ build UI
     def _build_ui(self) -> None:
@@ -162,6 +193,8 @@ class MainWindow(QMainWindow):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setMinimumHeight(52)
             btn.clicked.connect(lambda checked=False, w=ws: self._request_workspace(w))
+            btn.setAccessibleName(f"Switch to {ws.title()} workspace")
+            btn.setAccessibleDescription(desc)
             self.ws_buttons[ws] = btn
             lay.addWidget(btn)
         lay.addSpacing(6)
@@ -171,35 +204,59 @@ class MainWindow(QMainWindow):
         self.new_conv_btn = QPushButton("＋ New")
         self.new_conv_btn.setObjectName("link")
         self.new_conv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.new_conv_btn.setAccessibleName("Start a new conversation")
+        self.new_conv_btn.setToolTip("Start a new conversation in this workspace (Ctrl+N)")
         self.new_conv_btn.clicked.connect(self._new_conversation)
         conv_head.addWidget(self.new_conv_btn)
         lay.addLayout(conv_head)
-        conv_scroll = QScrollArea()
-        conv_scroll.setWidgetResizable(True)
-        conv_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        conv_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.conv_search = QLineEdit()
+        self.conv_search.setObjectName("convSearch")
+        self.conv_search.setPlaceholderText("Search conversations…")
+        self.conv_search.setClearButtonEnabled(True)
+        self.conv_search.setAccessibleName("Search conversations")
+        self.conv_search.setAccessibleDescription("Search titles and message text in this workspace (Ctrl+F)")
+        self.conv_search.textChanged.connect(lambda _text: self._refresh_conversations())
+        lay.addWidget(self.conv_search)
+        self.show_archived_chk = QCheckBox("Show archived")
+        self.show_archived_chk.setAccessibleName("Show archived conversations")
+        self.show_archived_chk.toggled.connect(lambda _checked: self._refresh_conversations())
+        lay.addWidget(self.show_archived_chk)
+        self.conv_scroll = QScrollArea()
+        self.conv_scroll.setWidgetResizable(True)
+        self.conv_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.conv_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.conv_host = QWidget()
         self.conv_layout = QVBoxLayout(self.conv_host)
         self.conv_layout.setContentsMargins(0, 0, 2, 0)
         self.conv_layout.setSpacing(2)
-        conv_scroll.setWidget(self.conv_host)
-        conv_scroll.setMinimumHeight(120)
-        lay.addWidget(conv_scroll, 1)
+        self.conv_scroll.setWidget(self.conv_host)
+        self.conv_scroll.setMinimumHeight(120)
+        lay.addWidget(self.conv_scroll, 1)
         lay.addWidget(SectionLabel("WORKSPACE TOOLS"))
         tools = [
             ("Setup & live checks", self._open_setup),
+            ("Approvals & permissions", self._open_permissions),
             ("Memory", self._open_memory),
             ("Skills", self._open_skills),
             ("Schedules", self._open_schedules),
             ("Context handoff  ⇄", self._open_handoff),
         ]
+        self.tool_buttons: dict[str, QPushButton] = {}
         for label, handler in tools:
             b = QPushButton(label)
             b.setObjectName("navItem")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setAccessibleName(label)
             b.clicked.connect(handler)
+            self.tool_buttons[label] = b
             lay.addWidget(b)
         lay.addSpacing(4)
+        self.shortcuts_btn = QPushButton("Keyboard shortcuts  F1")
+        self.shortcuts_btn.setObjectName("link")
+        self.shortcuts_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.shortcuts_btn.setAccessibleName("Show keyboard shortcuts")
+        self.shortcuts_btn.clicked.connect(self._open_shortcuts)
+        lay.addWidget(self.shortcuts_btn)
         foot = QLabel("Hermes runtime v1.0.7 · local-first\nNo silent cloud fallback · no fake tool use")
         foot.setObjectName("railFooter")
         foot.setWordWrap(True)
@@ -241,13 +298,14 @@ class MainWindow(QMainWindow):
             b.setObjectName("segment")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip(
-                {
-                    "ask": "Ask — read-only. Inspect files and answer. No writes, patches, builds, or tests.",
-                    "plan": "Plan — read-only. Inspect and produce an implementation plan. No writes or checks.",
-                    "build": "Build — preview diffs, approve every Bridge call, apply patch, run only approved named checks.",
-                }[mode]
-            )
+            tip = {
+                "ask": "Ask — read-only. Inspect files and answer. No writes, patches, builds, or tests.",
+                "plan": "Plan — read-only. Inspect and produce an implementation plan. No writes or checks.",
+                "build": "Build — preview diffs, approve every Bridge call, apply patch, run only approved named checks.",
+            }[mode]
+            b.setToolTip(tip)
+            b.setAccessibleName(f"{label} mode")
+            b.setAccessibleDescription(tip)
             b.clicked.connect(lambda checked=False, m=mode: self._mode_clicked(m))
             self.mode_buttons[mode] = b
             sl.addWidget(b)
@@ -257,22 +315,49 @@ class MainWindow(QMainWindow):
         for pid, label in PROVIDER_LABELS.items():
             self.provider_combo.addItem(label, pid)
         self.provider_combo.setMinimumWidth(150)
-        self.provider_combo.currentIndexChanged.connect(self._provider_changed)
+        self.provider_combo.setAccessibleName("Model provider")
         tl.addWidget(self.provider_combo)
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
         self.model_combo.setMinimumWidth(200)
         self.model_combo.setMaximumWidth(280)
-        self.model_combo.currentTextChanged.connect(self._model_changed)
+        self.model_combo.setAccessibleName("Model name")
         tl.addWidget(self.model_combo)
+        self.test_provider_btn = QPushButton("Test")
+        self.test_provider_btn.setObjectName("ghost")
+        self.test_provider_btn.setAccessibleName("Test selected provider with a real completion")
+        self.test_provider_btn.setToolTip("Send a small real completion request to the selected provider")
+        self.test_provider_btn.clicked.connect(self._test_selected_provider)
+        tl.addWidget(self.test_provider_btn)
+        self.refresh_models_btn = QPushButton("Refresh models")
+        self.refresh_models_btn.setObjectName("ghost")
+        self.refresh_models_btn.setAccessibleName("Refresh models from selected provider")
+        self.refresh_models_btn.setToolTip("Ask the selected provider endpoint for its current model list")
+        self.refresh_models_btn.clicked.connect(self._refresh_models)
+        tl.addWidget(self.refresh_models_btn)
+        self._provider_controller = ProviderController(
+            self.service,
+            self.provider_combo,
+            self.model_combo,
+            lambda text: self.run_status_label.setText(text),
+            self._refresh_inspector,
+        )
+        self.provider_combo.currentIndexChanged.connect(self._provider_changed)
+        self.model_combo.currentTextChanged.connect(self._model_changed)
+        self._provider_busy = False
         lay.addWidget(top)
         # tabs
         self.tabs = QTabWidget()
         self.tabs.setObjectName("centerTabs")
+        self.tabs.setAccessibleName("Workspace tabs")
         self.tabs.addTab(self._build_conversation_tab(), "Conversation")
         self.tabs.addTab(self._build_timeline_tab(), "Run Timeline")
         self.tabs.addTab(self._build_changes_tab(), "Changes")
         self.tabs.addTab(self._build_artifacts_tab(), "Artifacts")
+        self.tabs.setTabToolTip(0, "Conversation (Ctrl+1)")
+        self.tabs.setTabToolTip(1, "Run Timeline (Ctrl+2)")
+        self.tabs.setTabToolTip(2, "Changes (Ctrl+3)")
+        self.tabs.setTabToolTip(3, "Artifacts (Ctrl+4)")
         self.tabs.currentChanged.connect(lambda _i: self._tab_changed())
         lay.addWidget(self.tabs, 1)
         return center
@@ -290,6 +375,12 @@ class MainWindow(QMainWindow):
         self.run_status_label = self.conversation_view.run_status_label
         self.stop_btn = self.conversation_view.stop_btn
         self.send_btn = self.conversation_view.send_btn
+        self.composer.setAccessibleName("Message composer")
+        self.composer.setAccessibleDescription("Enter sends the message. Shift+Enter adds a new line.")
+        self.send_btn.setAccessibleName("Send message")
+        self.stop_btn.setAccessibleName("Stop active run")
+        self.run_status_label.setAccessibleName("Run status")
+        self.pending_banner.setAccessibleName("Pending approval notice")
         self.composer.installEventFilter(self)
         return self.conversation_view
 
@@ -309,7 +400,13 @@ class MainWindow(QMainWindow):
         return self.changes_view
 
     def _build_artifacts_tab(self) -> QWidget:
-        self.artifacts_view = ArtifactsView(self._refresh_artifacts, self._select_artifact, self._open_artifact_file, self._export_artifact)
+        self.artifacts_view = ArtifactsView(
+            self._refresh_artifacts,
+            self._select_artifact,
+            self._open_artifact_file,
+            self._export_artifact,
+            on_rerun_check=self._ask_rerun_check,
+        )
         self.artifacts_hint = self.artifacts_view.artifacts_hint
         self.artifacts_list = self.artifacts_view.artifacts_list
         self.artifact_title = self.artifacts_view.artifact_title
@@ -318,6 +415,7 @@ class MainWindow(QMainWindow):
         self.artifact_view = self.artifacts_view.artifact_view
         self.artifact_open_btn = self.artifacts_view.artifact_open_btn
         self.artifact_export_btn = self.artifacts_view.artifact_export_btn
+        self.artifact_rerun_btn = self.artifacts_view.artifact_rerun_btn
         self._artifacts = self.artifacts_view._artifacts
         return self.artifacts_view
 
@@ -338,6 +436,61 @@ class MainWindow(QMainWindow):
         self._refresh_changes()
         self._refresh_artifacts()
         self.composer.setFocus()
+        self._recover_interrupted_runs()
+
+    def _recover_interrupted_runs(self) -> None:
+        if self._recovery_started:
+            return
+        self._recovery_started = True
+        try:
+            self._run_async(
+                lambda: self.service.recover_interrupted_runs(),
+                self._on_recovered_runs,
+                self._on_recovery_error,
+            )
+        except Exception as exc:  # noqa: BLE001 - keep startup non-blocking
+            self._on_recovery_error(str(exc))
+
+    def _on_recovered_runs(self, recovered: list[dict[str, Any]]) -> None:
+        self._last_recovered = list(recovered or [])
+        self._refresh_conversations()
+        self._refresh_inspector()
+        self._refresh_timeline()
+        self._refresh_changes()
+        self._refresh_artifacts()
+        if not self._last_recovered:
+            return
+        current = [r for r in self._last_recovered if r.get("workspace") == self.workspace]
+        retry_entry = next((r for r in current if str(r.get("retry_text") or "").strip()), None)
+        count = len(self._last_recovered)
+        if retry_entry is not None and not self.running:
+            self.composer.setPlainText(str(retry_entry.get("retry_text") or ""))
+            self.composer.setFocus()
+            self.run_status_label.setText(
+                f"Recovered {count} interrupted run(s). Restored your last message to the composer; review it before sending."
+            )
+        else:
+            self.run_status_label.setText(
+                f"Recovered {count} interrupted run(s). Their timeline state was updated; review before starting new work."
+            )
+
+    def _on_recovery_error(self, message: str) -> None:
+        self.run_status_label.setText(f"Startup recovery check failed (non-blocking): {message}")
+
+    def _maybe_show_whats_new(self) -> None:
+        if not self._auto_start:
+            return
+        try:
+            current = str(self.service.current_version())
+            last_seen = str(self.service.settings.get("last_seen_version", "") or "")
+            if last_seen == current:
+                return
+            self.service.settings.set("last_seen_version", current)
+            dlg = ReleaseNotesDialog(current, parent=self)
+            self._release_notes_dialog = dlg
+            dlg.show()
+        except Exception as exc:  # noqa: BLE001 - release notes must never block startup
+            self.run_status_label.setText(f"Could not show release notes: {exc}")
 
     def _run_async(self, fn, on_ok, on_err=None) -> FunctionWorker:
         worker = FunctionWorker(fn, self)
@@ -482,93 +635,151 @@ class MainWindow(QMainWindow):
         )
 
     def _load_provider_controls(self) -> None:
-        ws = self.workspace
-        routes = self.service.routes(ws)
-        self.provider_combo.blockSignals(True)
-        self.model_combo.blockSignals(True)
-        idx = self.provider_combo.findData(self.service.settings.provider(ws))
-        self.provider_combo.setCurrentIndex(max(0, idx))
-        pid = self.provider_combo.currentData()
-        route = next((r for r in routes if r.id == pid), None)
-        current_model = self.service.settings.model(ws)
-        models = list(route.models) if route else []
-        if current_model and current_model not in models:
-            models.insert(0, current_model)
-        if not models:
-            models = [current_model] if current_model else []
-        self.model_combo.clear()
-        self.model_combo.addItems(models)
-        if current_model:
-            self.model_combo.setCurrentText(current_model)
-        elif models:
-            self.model_combo.setCurrentText(models[0])
-        self.model_combo.blockSignals(False)
-        self.provider_combo.blockSignals(False)
+        self._provider_controller.load(self.workspace)
 
     def _provider_changed(self) -> None:
-        ws = self.workspace
-        pid = self.provider_combo.currentData()
-        if not pid:
-            return
-        route = self.service.registry.route(ws, pid)
-        models = list(route.models) if route else []
-        if not models:
-            fallback = self.service.settings.model(ws)
-            if fallback:
-                models = [fallback]
-        self.model_combo.blockSignals(True)
-        self.model_combo.clear()
-        self.model_combo.addItems(models)
-        if models:
-            self.model_combo.setCurrentText(models[0])
-        self.model_combo.blockSignals(False)
-        model = self.model_combo.currentText().strip()
-        if model:
-            self.service.select_provider(ws, pid, model)
-            self.run_status_label.setText(
-                f"Provider for {ws.title()} set to {PROVIDER_LABELS.get(pid, pid)} · {model}. Existing conversations stay in this workspace."
-            )
-        if not route or not route.configured:
-            self.run_status_label.setText(
-                f"{PROVIDER_LABELS.get(pid, pid)} is not configured. Open Setup → Keys & providers. There is no silent fallback."
-            )
-        self._refresh_inspector()
+        self._provider_controller.provider_changed(self.workspace)
 
     def _model_changed(self, text: str) -> None:
-        text = (text or "").strip()
-        if not text:
+        self._provider_controller.model_changed(self.workspace, text)
+
+    def _set_provider_busy(self, busy: bool) -> None:
+        self._provider_busy = busy
+        enabled = not busy and not self.running
+        self.test_provider_btn.setEnabled(enabled)
+        self.refresh_models_btn.setEnabled(enabled)
+
+    def _test_selected_provider(self) -> None:
+        if self.running:
+            self.run_status_label.setText("Stop or finish the active run before testing the provider.")
             return
-        ws = self.workspace
-        pid = self.service.settings.provider(ws)
-        if self.service.settings.model(ws) == text:
+        self._provider_controller.test_selected(self.workspace, self._run_async, self._set_provider_busy)
+
+    def _refresh_models(self) -> None:
+        if self.running:
+            self.run_status_label.setText("Stop or finish the active run before refreshing models.")
             return
-        self.service.select_provider(ws, pid, text)
-        self.run_status_label.setText(
-            f"Model for {ws.title()} set to {text}. This does not import any conversation from another model or workspace."
-        )
-        self._refresh_inspector()
+        self._provider_controller.refresh_selected(self.workspace, self._run_async, self._set_provider_busy)
 
     # ------------------------------------------------------------------ conversations
     def _refresh_conversations(self) -> None:
         clear_layout(self.conv_layout)
-        conversations = self.service.list_conversations(self.workspace)
+        query = self.conv_search.text().strip() if hasattr(self, "conv_search") else ""
+        include_archived = bool(self.show_archived_chk.isChecked()) if hasattr(self, "show_archived_chk") else False
+        conversations = self.service.list_conversations(self.workspace, include_archived=include_archived, query=query)
         current = self.session_by_workspace.get(self.workspace)
         if not conversations:
-            empty = QLabel("No conversations yet in this workspace.")
+            message = f"No conversations match '{query}' in this workspace." if query else "No conversations yet in this workspace."
+            empty = QLabel(message)
             empty.setObjectName("faint")
             empty.setWordWrap(True)
             self.conv_layout.addWidget(empty)
-        for conv in conversations[:30]:
+        for conv in conversations:
             title = conv.title if len(conv.title) <= 34 else conv.title[:32] + "…"
             btn = QPushButton(title)
             btn.setObjectName("convItem")
             btn.setCheckable(True)
             btn.setChecked(conv.session_id == current)
             btn.setEnabled(not self.running)
-            btn.setToolTip(f"{conv.title}\n{time.strftime('%b %d, %H:%M', time.localtime(conv.updated_at))}")
+            archived = bool(getattr(conv, "archived", False))
+            tooltip = f"{conv.title}\n{time.strftime('%b %d, %H:%M', time.localtime(conv.updated_at))}"
+            if archived:
+                tooltip += "\nArchived — right-click to unarchive or delete"
+            else:
+                tooltip += "\nRight-click for rename, archive, export, or delete"
+            btn.setToolTip(tooltip)
+            btn.setAccessibleName(f"Conversation: {conv.title}")
+            btn.setAccessibleDescription("Open conversation. Right-click for rename, archive, export, or delete.")
             btn.clicked.connect(lambda checked=False, sid=conv.session_id: self._open_conversation(sid))
+            btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            btn.customContextMenuRequested.connect(lambda pos, sid=conv.session_id, b=btn: self._conversation_menu(sid, b.mapToGlobal(pos)))
             self.conv_layout.addWidget(btn)
         self.conv_layout.addStretch(1)
+
+    def _conversation_menu(self, session_id: str, global_pos: Any) -> None:
+        conv = self.service.conversation(session_id)
+        archived = bool(getattr(conv, "archived", False))
+        menu = QMenu(self)
+        rename_action = menu.addAction("Rename…")
+        rename_action.triggered.connect(lambda checked=False, sid=session_id: self._rename_conversation(sid))
+        archive_action = menu.addAction("Unarchive" if archived else "Archive")
+        archive_action.triggered.connect(lambda checked=False, sid=session_id: self._toggle_archive(sid))
+        export_action = menu.addAction("Export to Markdown")
+        export_action.triggered.connect(lambda checked=False, sid=session_id: self._export_conversation(sid))
+        menu.addSeparator()
+        delete_action = menu.addAction("Delete…")
+        delete_action.triggered.connect(lambda checked=False, sid=session_id: self._delete_conversation(sid))
+        menu.exec(global_pos)
+
+    def _rename_conversation(self, session_id: str) -> None:
+        conv = self.service.conversation(session_id)
+        current_title = conv.title if conv is not None else ""
+        title, ok = QInputDialog.getText(self, "Rename conversation", "Conversation title:", text=current_title)
+        if not ok or not title.strip():
+            return
+        try:
+            updated = self.service.rename_conversation(session_id, title.strip())
+        except Exception as exc:  # noqa: BLE001
+            self.run_status_label.setText(f"Rename failed: {exc}")
+            return
+        self._refresh_conversations()
+        self.run_status_label.setText(f"Renamed conversation to '{updated.title}'.")
+
+    def _toggle_archive(self, session_id: str) -> None:
+        conv = self.service.conversation(session_id)
+        if conv is None:
+            return
+        archived = not bool(getattr(conv, "archived", False))
+        try:
+            self.service.archive_conversation(session_id, archived)
+        except Exception as exc:  # noqa: BLE001
+            self.run_status_label.setText(f"Archive change failed: {exc}")
+            return
+        if archived and self.session_by_workspace.get(self.workspace) == session_id:
+            self.session_by_workspace[self.workspace] = None
+            self._loaded_messages_for = None
+            self._render_conversation()
+            self._refresh_timeline()
+            self._refresh_changes()
+            self._refresh_artifacts()
+        self._refresh_conversations()
+        self._refresh_inspector()
+        self.run_status_label.setText("Conversation archived." if archived else "Conversation unarchived.")
+
+    def _export_conversation(self, session_id: str) -> None:
+        try:
+            path = self.service.export_conversation(session_id)
+        except Exception as exc:  # noqa: BLE001
+            self.run_status_label.setText(f"Conversation export failed: {exc}")
+            return
+        self.run_status_label.setText(f"Conversation exported to: {path}")
+        QMessageBox.information(self, "Conversation exported", f"Saved a Markdown copy to:\n{path}")
+
+    def _delete_conversation(self, session_id: str) -> None:
+        conv = self.service.conversation(session_id)
+        name = conv.title if conv is not None else session_id
+        answer = QMessageBox.question(
+            self,
+            "Delete conversation",
+            f"Delete '{name}' and its messages, runs, approvals, artifacts, and changes? This cannot be undone.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.service.delete_conversation(session_id)
+        except Exception as exc:  # noqa: BLE001
+            self.run_status_label.setText(f"Delete failed: {exc}")
+            return
+        if self.session_by_workspace.get(self.workspace) == session_id:
+            self.session_by_workspace[self.workspace] = None
+            self._loaded_messages_for = None
+            self._render_conversation()
+            self._refresh_timeline()
+            self._refresh_changes()
+            self._refresh_artifacts()
+        self._refresh_conversations()
+        self._refresh_inspector()
+        self.run_status_label.setText(f"Deleted conversation '{name}'.")
 
     def _new_conversation(self) -> None:
         if self.running:
@@ -647,27 +858,7 @@ class MainWindow(QMainWindow):
                 self._open_setup()
                 return
         sid = self._ensure_session()
-        self.composer.clear()
-        self._live_text = ""
-        self._stop_requested = False
-        self._active_run_id = None
-        self._append_message_bubble("user", text, time.strftime("%H:%M"))
-        self._live_bubble = self._append_message_bubble("assistant", "Hermes is starting a real run…", "", streaming=True)
-        self.running = True
-        self._set_running_ui(True)
-        self.pending_banner.setVisible(False)
-        self.inspector_live.set_state("running", "RUNNING")
-        self.run_status_label.setText(f"Starting run in {self.workspace.title()}…")
-        self._refresh_conversations()
-        self._refresh_inspector()
-        worker = RunWorker(self.service, self.workspace, sid, text, self)
-        self._run_worker = worker
-        worker.event.connect(self._on_run_event)
-        worker.delta.connect(self._on_run_delta)
-        worker.approval.connect(self._on_approval_request)
-        worker.done.connect(self._on_run_done)
-        worker.failed.connect(self._on_run_failed)
-        worker.start()
+        self.run_controller.start(self, self.workspace, sid, text)
 
     def _set_running_ui(self, running: bool) -> None:
         self.send_btn.setEnabled(not running)
@@ -677,150 +868,45 @@ class MainWindow(QMainWindow):
         self.stop_btn.setText("■ Stop run")
         self.provider_combo.setEnabled(not running)
         self.model_combo.setEnabled(not running)
+        if hasattr(self, "test_provider_btn"):
+            enabled = not running and not getattr(self, "_provider_busy", False)
+            self.test_provider_btn.setEnabled(enabled)
+            self.refresh_models_btn.setEnabled(enabled)
         for b in self.mode_buttons.values():
             b.setEnabled(not running)
         self.new_conv_btn.setEnabled(not running)
         for w in self.ws_buttons.values():
             w.setEnabled(not running)
 
+    def _scroll_to_bottom_deferred(self) -> None:
+        QTimer.singleShot(0, self._scroll_to_bottom)
+
     def _on_run_event(self, ev: RunEvent) -> None:
-        if ev.run_id and not str(ev.run_id).startswith("local-"):
-            if self._active_run_id is None:
-                self._active_run_id = ev.run_id
-                if self._stop_requested:
-                    self._request_stop_remote()
-        if self._live_bubble is not None and ev.kind == "approval_pending":
-            self._live_bubble.set_streaming("Hermes is waiting for your approval. Use the approval dialog to allow or deny this tool call.")
-        elif self._live_bubble is not None and ev.kind in ("running", "tool_proposed"):
-            if not self._live_text:
-                self._live_bubble.set_streaming(ev.summary or "Hermes is working…")
-        if self.tabs.currentIndex() == 1:
-            self._refresh_timeline()
+        self.run_controller.on_event(self, ev)
 
     def _on_run_delta(self, delta: str) -> None:
-        self._live_text += delta
-        if self._live_bubble is not None:
-            self._live_bubble.append_delta(delta)
-            QTimer.singleShot(0, self._scroll_to_bottom)
+        self.run_controller.on_delta(self, delta)
 
     def _on_approval_request(self, req: ApprovalRequest) -> None:
-        dlg = ApprovalDialog(self.service, req, parent=self)
-        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-        self._approval_dialogs[req.id] = dlg
-        dlg.finished.connect(lambda _result, d=dlg, aid=req.id: self._approval_closed(aid))
-        dlg.show()
-        dlg.raise_()
-        dlg.activateWindow()
-        self.pending_banner.setText(
-            f"Approval needed: {req.tool} — review the exact action in the dialog. Run {str(req.run_id)[-8:]} is waiting."
-        )
-        self.pending_banner.setVisible(True)
-        QApplication.alert(self)
-        if self._live_bubble is not None:
-            self._live_bubble.set_streaming("Hermes is waiting for your approval. Use the approval dialog to allow or deny this tool call.")
-        self.run_status_label.setText(f"Waiting for approval: {req.tool}")
-        self._refresh_inspector()
+        self.run_controller.on_approval_request(self, req)
 
     def _approval_closed(self, approval_id: str) -> None:
-        dlg = self._approval_dialogs.pop(approval_id, None)
-        if dlg is not None:
-            dlg.deleteLater()
-        pending = [d for d in self._approval_dialogs.values() if d.isVisible()]
-        if not pending:
-            self.pending_banner.setVisible(False)
-        if self.running:
-            self.run_status_label.setText("Run continues after your decision…")
-            if self._live_bubble is not None:
-                self._live_bubble.set_streaming("Hermes is continuing the run…")
-        self._refresh_inspector()
+        self.run_controller.approval_closed(self, approval_id)
 
     def _stop_run(self) -> None:
-        if not self.running:
-            return
-        self._stop_requested = True
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.setText("Stopping…")
-        self.run_status_label.setText("Stop requested. Waiting for Hermes to cancel the run…")
-        for dlg in list(self._approval_dialogs.values()):
-            dlg.run_over()
-        self._approval_dialogs.clear()
-        self.pending_banner.setVisible(False)
-        if self._active_run_id:
-            self._request_stop_remote()
+        self.run_controller.stop(self)
 
     def _request_stop_remote(self) -> None:
-        run_id = self._active_run_id
-        workspace = self.workspace
-        if not run_id:
-            return
-        self._run_async(
-            lambda: self.service.stop_run(run_id, workspace),
-            lambda _res: self.run_status_label.setText("Hermes is cancelling the run. Pending approvals were denied."),
-            lambda message: self.run_status_label.setText(f"Stop request problem: {message}"),
-        )
+        self.run_controller.request_stop_remote(self)
 
     def _on_run_done(self, run: dict[str, Any]) -> None:
-        status = str(run.get("status") or "unknown")
-        output = str(run.get("output") or "")
-        latency = run.get("latency_ms") or 0
-        model = str(run.get("served_model") or run.get("model") or "")
-        if not output:
-            if status == "completed":
-                output = "Hermes completed the run but returned no final text."
-            elif status == "cancelled":
-                output = "The run was cancelled."
-            elif status == "failed":
-                output = f"The run failed: {run.get('error') or 'Hermes reported a failure.'}"
-            else:
-                output = f"The run ended with status '{status}'." + (f" {run.get('error')}" if run.get("error") else "")
-        meta_bits = [status]
-        if model:
-            meta_bits.append(model)
-        if latency:
-            meta_bits.append(f"{latency / 1000:.1f}s")
-        if self._live_bubble is not None:
-            self._live_bubble.setObjectName("card" if status in ("failed", "cancelled", "unknown") else "cardRaised")
-            self._live_bubble.finish(output, " · ".join(meta_bits))
-            if status in ("failed", "cancelled", "unknown"):
-                self._live_bubble.role_label.setText(f"HERMES · {status.upper()}")
-                self._live_bubble.role_label.setStyleSheet(f"color: {PALETTE['red']};")
-        self._finalize_run_ui(status, run)
+        self.run_controller.on_run_done(self, run)
 
     def _on_run_failed(self, message: str) -> None:
-        if self._live_bubble is not None:
-            self._live_bubble.finish(f"Agent Desk could not complete the run.\n\n{message}", "client error")
-            self._live_bubble.role_label.setText("AGENT DESK · ERROR")
-            self._live_bubble.role_label.setStyleSheet(f"color: {PALETTE['red']};")
-        self._finalize_run_ui("failed", {"status": "failed", "error": message})
+        self.run_controller.on_run_failed(self, message)
 
     def _finalize_run_ui(self, status: str, run: dict[str, Any]) -> None:
-        self.running = False
-        self._live_bubble = None
-        self._live_text = ""
-        self._run_worker = None
-        self._active_run_id = None
-        self._stop_requested = False
-        self._set_running_ui(False)
-        self.pending_banner.setVisible(False)
-        self.run_status_label.setText(
-            {
-                "completed": "Run completed by Hermes. Artifacts and timeline are refreshed.",
-                "cancelled": "Run cancelled. No further tool calls will run.",
-                "failed": f"Run failed: {run.get('error') or 'Hermes reported a failure.'}",
-            }.get(status, f"Run ended: {status}.")
-            + " Press New for a fresh conversation."
-        )
-        for dlg in list(self._approval_dialogs.values()):
-            dlg.run_over()
-        self._approval_dialogs.clear()
-        self._loaded_messages_for = None
-        self._render_conversation()
-        self._refresh_conversations()
-        self._refresh_inspector()
-        self._refresh_timeline()
-        self._refresh_changes()
-        self._refresh_artifacts()
-        self.composer.setFocus()
+        self.run_controller.finalize(self, status, run)
 
     # ------------------------------------------------------------------ inspector
     def _refresh_inspector(self) -> None:
@@ -881,16 +967,32 @@ class MainWindow(QMainWindow):
         self.run_status_label.setText("Patch undone by Tim's MCP Bridge." if ok else f"Undo did not succeed: {result.get('error')}")
         self._refresh_changes()
         self._refresh_artifacts()
+        self._refresh_timeline()
         self._refresh_inspector()
 
     def _refresh_artifacts(self) -> None:
         sid = self._current_session()
         artifacts = self.service.artifacts(self.workspace, sid)
-        self.artifacts_view.show_artifacts(artifacts, self.workspace, sid)
+        scope = self._scope() if self.workspace == CODING else None
+        self.artifacts_view.show_artifacts(artifacts, self.workspace, sid, scope)
         self._artifacts = self.artifacts_view._artifacts
 
     def _select_artifact(self, row: int) -> None:
         self.artifacts_view.select(row)
+
+    def _ask_rerun_check(self, operation: str) -> None:
+        operation = str(operation or "").strip()
+        if self.running:
+            self.run_status_label.setText("Stop or finish the active run before requesting a check.")
+            return
+        scope = self._scope() if self.workspace == CODING else None
+        if not operation or scope is None or scope.mode != "build" or operation not in scope.enabled_checks:
+            self.run_status_label.setText("Only an approved Build-mode check can be requested again.")
+            return
+        self.tabs.setCurrentIndex(0)
+        self.composer.setPlainText(f"Run the approved '{operation}' check for this project and report the result.")
+        self.composer.setFocus()
+        self.run_status_label.setText("Check request placed in the composer. Hermes will still ask for approval before the Bridge runs it.")
 
     def _open_artifact_file(self) -> None:
         row = self.artifacts_list.currentRow()
@@ -903,28 +1005,7 @@ class MainWindow(QMainWindow):
         row = self.artifacts_list.currentRow()
         if not (0 <= row < len(self._artifacts)):
             return
-        a = self._artifacts[row]
-        export_dir = self.service.paths.exports_dir / "artifacts"
-        export_dir.mkdir(parents=True, exist_ok=True)
-        safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in str(a.get("kind") or "artifact"))
-        target = export_dir / f"{safe}-{str(a.get('id') or 'artifact')[:40]}.md"
-        title = str(a.get("title") or "Artifact")
-        body = [
-            f"# {title}",
-            "",
-            f"- workspace: {a.get('workspace')}",
-            f"- kind: {a.get('kind')}",
-            f"- verified: {'yes — real successful check' if a.get('verified') else 'no'}",
-            f"- run: {a.get('run_id')}",
-            f"- created: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(a.get('created_at') or time.time()))}",
-            f"- file: {a.get('path') or '—'}",
-            "",
-            "## Content",
-            "",
-            str(a.get("content") or "(no inline content; see file path above)"),
-            "",
-        ]
-        target.write_text("\n".join(body), encoding="utf-8")
+        target = export_artifact(self._artifacts[row], self.service.paths.exports_dir)
         QMessageBox.information(self, "Artifact exported", f"Saved a copy to:\n{target}")
 
     # ------------------------------------------------------------------ feature dialogs
@@ -963,24 +1044,18 @@ class MainWindow(QMainWindow):
         self._after_dialog_changed()
 
     def _open_handoff(self) -> None:
-        if self.running:
-            QMessageBox.information(self, "Agent Desk", "Stop or finish the active run before creating a handoff.")
-            return
         sid = self._current_session()
-        if not sid:
-            QMessageBox.information(
-                self,
-                "Agent Desk",
-                "Start or open a conversation first. Handoff builds a reviewable brief from the current conversation only.",
-            )
+        reason = HandoffController.block_reason(self.running, sid)
+        if reason is not None:
+            QMessageBox.information(self, "Agent Desk", reason)
             return
-        target = CODING if self.workspace == PERSONAL else PERSONAL
+        target = HandoffController.target_for(self.workspace)
 
         def created(handoff: Any) -> None:
-            self.session_by_workspace[target] = handoff.target_conversation_id
+            HandoffController.register_target(self.session_by_workspace, target, handoff)
             self._switch_after_handoff(target, handoff)
 
-        dlg = HandoffDialog(self.service, self.workspace, sid, on_created=created, parent=self)
+        dlg = HandoffDialog(self.service, self.workspace, str(sid), on_created=created, parent=self)
         dlg.exec()
 
     def _switch_after_handoff(self, target: str, handoff: Any) -> None:
@@ -993,9 +1068,57 @@ class MainWindow(QMainWindow):
         self._refresh_changes()
         self._refresh_artifacts()
         self.tabs.setCurrentIndex(0)
-        self.run_status_label.setText(
-            f"Handoff saved. You are now viewing the new {target.title()} conversation ({handoff.target_conversation_id[-10:]}). Review it, then send when ready."
-        )
+        self.run_status_label.setText(HandoffController.status_message(target, handoff))
+
+    def _open_permissions(self) -> None:
+        dlg = PermissionsDialog(self.service, self.workspace, parent=self)
+        dlg.exec()
+        self._refresh_inspector()
+
+    def _open_shortcuts(self) -> None:
+        dlg = ShortcutsDialog(parent=self)
+        dlg.exec()
+
+    # ------------------------------------------------------------------ shortcuts / tab order
+    def _install_shortcuts(self) -> None:
+        self.shortcut_new = QShortcut(QKeySequence("Ctrl+N"), self)
+        self.shortcut_new.activated.connect(self._new_conversation)
+        self.shortcut_search = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.shortcut_search.activated.connect(self._focus_conversation_search)
+        self.shortcut_shortcuts = QShortcut(QKeySequence("F1"), self)
+        self.shortcut_shortcuts.activated.connect(self._open_shortcuts)
+        self.shortcut_setup = QShortcut(QKeySequence("Ctrl+,"), self)
+        self.shortcut_setup.activated.connect(self._open_setup)
+        self.tab_shortcuts: list[QShortcut] = []
+        for index in range(4):
+            sc = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
+            sc.activated.connect(lambda idx=index: self.tabs.setCurrentIndex(idx))
+            self.tab_shortcuts.append(sc)
+
+    def _focus_conversation_search(self) -> None:
+        self.conv_search.setFocus()
+        self.conv_search.selectAll()
+
+    def _configure_tab_order(self) -> None:
+        chain: list[Any] = [
+            self.ws_buttons[PERSONAL],
+            self.ws_buttons[CODING],
+            self.new_conv_btn,
+            self.conv_search,
+            self.show_archived_chk,
+            *self.tool_buttons.values(),
+            self.provider_combo,
+            self.model_combo,
+            self.test_provider_btn,
+            self.refresh_models_btn,
+            self.tabs,
+            self.composer,
+            self.stop_btn,
+            self.send_btn,
+        ]
+        for first, second in zip(chain, chain[1:]):
+            if first is not None and second is not None:
+                self.setTabOrder(first, second)
 
     # ------------------------------------------------------------------ events / close
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
@@ -1021,15 +1144,7 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-            for dlg in list(self._approval_dialogs.values()):
-                dlg.run_over()
-            self._approval_dialogs.clear()
-            try:
-                self.service.stop_run(self._active_run_id, self.workspace)
-            except Exception:  # noqa: BLE001
-                pass
-            if self._run_worker is not None:
-                self._run_worker.wait(3000)
+            self.run_controller.shutdown_for_close(self)
         try:
             self.service.close()
         except Exception:  # noqa: BLE001

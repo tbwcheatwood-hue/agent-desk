@@ -65,8 +65,9 @@ class ApprovalDialog(QDialog):
         action.setMaximumHeight(190)
         root.addWidget(action)
         note = QLabel(
-            "Scope: this choice applies only to this request. Agent Desk still enforces workspace boundaries, "
-            "read-only modes, write scope, and the approved check list. The agent never receives your credentials."
+            "Scope: this choice applies only to this request. Session and always choices are stored by Agent Desk as "
+            "local tool grants and can be revoked in Approvals & permissions. Agent Desk still enforces workspace "
+            "boundaries, read-only modes, write scope, and the approved check list. The agent never receives your credentials."
         )
         note.setObjectName("faint")
         note.setWordWrap(True)

@@ -33,9 +33,14 @@ class ArtifactsView(QWidget):
         on_open_file: Callable[[], None],
         on_export: Callable[[], None],
         parent: QWidget | None = None,
+        *,
+        on_rerun_check: Callable[[str], None] | None = None,
     ):
         super().__init__(parent)
         self._artifacts: list[dict[str, Any]] = []
+        self._scope: Any = None
+        self._on_rerun_check = on_rerun_check
+        self._selected_operation = ""
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -49,6 +54,7 @@ class ArtifactsView(QWidget):
         bl.addWidget(self.artifacts_hint, 1)
         refresh = QPushButton("Refresh")
         refresh.setObjectName("ghost")
+        refresh.setAccessibleName("Refresh artifacts")
         refresh.clicked.connect(lambda checked=False: on_refresh())
         bl.addWidget(refresh)
         lay.addWidget(bar)
@@ -59,6 +65,7 @@ class ArtifactsView(QWidget):
         ll.setSpacing(6)
         ll.addWidget(SectionLabel("ARTIFACTS"))
         self.artifacts_list = QListWidget()
+        self.artifacts_list.setAccessibleName("Artifacts list")
         self.artifacts_list.currentRowChanged.connect(lambda row: on_select(row))
         ll.addWidget(self.artifacts_list, 1)
         split.addWidget(left)
@@ -86,14 +93,23 @@ class ArtifactsView(QWidget):
         arow = QHBoxLayout()
         self.artifact_open_btn = QPushButton("Open file in default app")
         self.artifact_open_btn.setObjectName("ghost")
+        self.artifact_open_btn.setAccessibleName("Open artifact file in default app")
         self.artifact_open_btn.clicked.connect(lambda checked=False: on_open_file())
         self.artifact_open_btn.setEnabled(False)
         arow.addWidget(self.artifact_open_btn)
         self.artifact_export_btn = QPushButton("Export copy")
         self.artifact_export_btn.setObjectName("ghost")
+        self.artifact_export_btn.setAccessibleName("Export artifact copy")
         self.artifact_export_btn.clicked.connect(lambda checked=False: on_export())
         self.artifact_export_btn.setEnabled(False)
         arow.addWidget(self.artifact_export_btn)
+        self.artifact_rerun_btn = QPushButton("Ask Hermes to re-run check")
+        self.artifact_rerun_btn.setObjectName("ghost")
+        self.artifact_rerun_btn.setAccessibleName("Ask Hermes to re-run the approved check")
+        self.artifact_rerun_btn.setToolTip("Available for check results whose operation is enabled in this Build workspace.")
+        self.artifact_rerun_btn.clicked.connect(self._rerun_clicked)
+        self.artifact_rerun_btn.setEnabled(False)
+        arow.addWidget(self.artifact_rerun_btn)
         arow.addStretch(1)
         rl.addLayout(arow)
         split.addWidget(right)
@@ -101,8 +117,16 @@ class ArtifactsView(QWidget):
         split.setStretchFactor(1, 2)
         lay.addWidget(split, 1)
 
-    def show_artifacts(self, artifacts: list[dict[str, Any]], workspace: str, session_id: str | None) -> None:
+    def show_artifacts(
+        self,
+        artifacts: list[dict[str, Any]],
+        workspace: str,
+        session_id: str | None,
+        scope: Any = None,
+    ) -> None:
         self._artifacts = list(artifacts)
+        self._scope = scope
+        self._selected_operation = ""
         self.artifacts_list.blockSignals(True)
         self.artifacts_list.clear()
         for a in self._artifacts:
@@ -133,6 +157,7 @@ class ArtifactsView(QWidget):
             self.artifact_verified_badge.setVisible(False)
             self.artifact_open_btn.setEnabled(False)
             self.artifact_export_btn.setEnabled(False)
+            self.artifact_rerun_btn.setEnabled(False)
 
     def select(self, row: int) -> None:
         if row < 0 or row >= len(self._artifacts):
@@ -172,3 +197,32 @@ class ArtifactsView(QWidget):
         path = str(a.get("path") or "")
         self.artifact_open_btn.setEnabled(bool(path and Path(path).exists()))
         self.artifact_export_btn.setEnabled(True)
+        self._update_rerun_state(a, meta)
+
+    def _update_rerun_state(self, artifact: dict[str, Any], meta: dict[str, Any]) -> None:
+        operation = str(meta.get("operation") or "")
+        self._selected_operation = operation
+        scope = self._scope
+        enabled_checks = list(getattr(scope, "enabled_checks", []) or []) if scope is not None else []
+        mode = str(getattr(scope, "mode", "") or "")
+        allowed = bool(
+            self._on_rerun_check is not None
+            and artifact.get("kind") == "check_result"
+            and operation
+            and mode == "build"
+            and operation in enabled_checks
+        )
+        self.artifact_rerun_btn.setEnabled(allowed)
+        if allowed:
+            self.artifact_rerun_btn.setToolTip(f"Place a request for the approved '{operation}' check in the composer.")
+        elif artifact.get("kind") == "check_result":
+            self.artifact_rerun_btn.setToolTip("Only approved Build-mode check operations can be requested again.")
+        else:
+            self.artifact_rerun_btn.setToolTip("Select a check result to request a re-run.")
+
+    def _rerun_clicked(self, checked: bool = False) -> None:
+        if self.artifact_rerun_btn.isEnabled() and self._selected_operation and self._on_rerun_check is not None:
+            self._on_rerun_check(self._selected_operation)
+
+    def rerun_requested_operation(self) -> str:
+        return self._selected_operation if self.artifact_rerun_btn.isEnabled() else ""
