@@ -28,6 +28,32 @@ Run `./bin/agent-desk` from a terminal to see errors. On GNOME, right-click the 
 
 Press **■ Stop run** in the composer. Agent Desk denies pending approvals and asks Hermes to cancel the run. If the app is closed while a run is active, it asks for confirmation before stopping the run.
 
+If Agent Desk crashes or is killed during a run, reopen it with the same home. Startup recovery marks an unreachable or still-active run as `unknown`, denies pending local approvals, writes a recovery event to the timeline, and puts the last user message back in the composer so you can retry. Check **Run Timeline** for the recovery event before resending.
+
+## I want a saved approval to stop applying
+
+Open **Approvals & permissions** from the left rail. Session grants and always-allowed tools are listed with **Revoke** actions. Revoking removes the local grant immediately; the next matching Bridge call shows an approval dialog again. Approval history and export are in the same dialog.
+
+## A conversation is missing or the list is too long
+
+Use the conversation search box in the left rail. Archived conversations are hidden until **Archived** is checked. Right-click a conversation to rename, archive/unarchive, export to Markdown, or delete it. Deleting removes its messages, runs, events, artifacts, changes, approvals, and session permissions.
+
+## Old data is taking space
+
+Open **Setup & live checks** and use the old-activity cleanup action to remove events, artifacts, and changes older than the selected age. Conversations, messages, memory, skills, and schedules stay. To make a bug report, use **Export diagnostics** or **Copy environment summary** in Setup; secrets are redacted.
+
+## The provider test or model refresh fails
+
+Use the top-bar **Test** button for a real completion check, or **↻** to refresh models from `/models`. Read the status line for the exact error. For local providers, make sure the local server is running and the selected model is loaded; for OpenAI, check the workspace key under Setup → Keys and providers. There is no silent fallback to another provider.
+
+## Checking for updates
+
+Open Setup → About and click **Check for updates**. Agent Desk reads the latest GitHub Release and shows the result; it never downloads or installs an update automatically. Release notes for the current version are also available from the same tab and are shown after an update.
+
+## Keyboard shortcuts
+
+Press `F1` for the shortcut list. `Ctrl+N` starts a new conversation, `Ctrl+F` focuses conversation search, and `Ctrl+1`–`Ctrl+4` switch tabs. `Enter` sends and `Shift+Enter` adds a new line in the composer.
+
 ## Uninstall
 
 ```bash

@@ -1,57 +1,135 @@
 #!/usr/bin/env bash
-# Stage a machine-local AppDir for Agent Desk and build an AppImage when appimagetool is available.
-# Requirements: an existing .venv in this checkout (or AGENT_DESK_VENV), Linux x86_64, and
-# appimagetool on PATH (or APPIMAGETOOL=/path/to/appimagetool) to finish the AppImage file.
-# Note: the staged venv uses the local Python interpreter, so build on the oldest distro you target.
+# Stage a self-contained AppDir for Agent Desk and build an AppImage.
+#
+# The AppDir bundles a standalone python-build-standalone runtime and all Python
+# dependencies under usr/python and usr/lib/python-packages. It does not use the
+# local .venv, the system Python, or user site-packages at runtime.
+#
+# Requirements:
+#   - uv (https://docs.astral.sh/uv/) to download the standalone Python runtime
+#     and install dependencies, or AGENT_DESK_STANDALONE_PYTHON pointing at an
+#     unpacked standalone Python root (a directory with bin/python3.12).
+#     uv is still needed to install the dependencies into the AppDir.
+#   - appimagetool on PATH (or APPIMAGETOOL=/path/to/appimagetool) to finish the
+#     AppImage file. Use --stage-only to stop after staging.
+#   - Linux x86_64. Set ARCH if you build for another architecture with a
+#     matching standalone Python and appimagetool.
+#
+# Usage: packaging/build-appimage.sh [--stage-only]
 set -euo pipefail
+
+STAGE_ONLY=0
+case "${1:-}" in
+  "") ;;
+  --stage-only) STAGE_ONLY=1 ;;
+  -h|--help)
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  *)
+    echo "build-appimage: unknown argument: $1 (use --stage-only or --help)" >&2
+    exit 2
+    ;;
+esac
 
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$ROOT_DIR/pyproject.toml" | head -n 1)"
 ARCH="${ARCH:-x86_64}"
-VENV="${AGENT_DESK_VENV:-$ROOT_DIR/.venv}"
+PYTHON_SERIES="${AGENT_DESK_PYTHON_SERIES:-3.12}"
+UV="${AGENT_DESK_UV:-uv}"
 OUT_DIR="$ROOT_DIR/dist"
 APPDIR="$OUT_DIR/AgentDesk.AppDir"
 OUT="$OUT_DIR/agent-desk-${VERSION}-${ARCH}.AppImage"
+BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agent-desk-appimage.XXXXXX")"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 
-if [[ ! -x "$VENV/bin/python" ]]; then
-  echo "build-appimage: virtual environment not found at $VENV" >&2
-  echo "  python3 -m venv \"$ROOT_DIR/.venv\" && \"$ROOT_DIR/.venv/bin/pip\" install -e \"$ROOT_DIR\"" >&2
+if [[ -z "$VERSION" ]]; then
+  echo "build-appimage: could not read version from pyproject.toml" >&2
   exit 1
 fi
-if [[ ! -f "$ROOT_DIR/packaging/AppRun" || ! -f "$ROOT_DIR/packaging/agent-desk.desktop.in" ]]; then
-  echo "build-appimage: packaging/AppRun and packaging/agent-desk.desktop.in are required" >&2
+if [[ ! -f "$ROOT_DIR/packaging/AppRun" || ! -f "$ROOT_DIR/packaging/agent-desk.desktop.in" || ! -f "$ROOT_DIR/assets/agent-desk.svg" ]]; then
+  echo "build-appimage: packaging/AppRun, packaging/agent-desk.desktop.in, and assets/agent-desk.svg are required" >&2
   exit 1
+fi
+
+TOOL="${APPIMAGETOOL:-}"
+if [[ -z "$TOOL" ]] && command -v appimagetool >/dev/null 2>&1; then
+  TOOL="$(command -v appimagetool)"
+fi
+if [[ "$STAGE_ONLY" -eq 0 && ( -z "$TOOL" || ! -x "$TOOL" ) ]]; then
+  echo "build-appimage: appimagetool is required to build the AppImage file." >&2
+  echo "  Install appimagetool, set APPIMAGETOOL=/path/to/appimagetool, or use --stage-only." >&2
+  exit 1
+fi
+
+if ! command -v "$UV" >/dev/null 2>&1; then
+  echo "build-appimage: uv is required to install dependencies into the AppDir." >&2
+  echo "  Install uv (https://docs.astral.sh/uv/) or set AGENT_DESK_UV=/path/to/uv." >&2
+  exit 1
+fi
+
+export UV_CACHE_DIR="$BUILD_DIR/uv-cache"
+export UV_LINK_MODE="copy"
+
+if [[ -n "${AGENT_DESK_STANDALONE_PYTHON:-}" ]]; then
+  PY_ROOT="$(cd "$AGENT_DESK_STANDALONE_PYTHON" && pwd)"
+  PY_BIN="$(find "$PY_ROOT/bin" -maxdepth 1 \( -type f -o -type l \) -name "python${PYTHON_SERIES}*" ! -name '*-config' 2>/dev/null | sort | head -n 1)"
+  if [[ -z "$PY_BIN" || ! -x "$PY_BIN" ]]; then
+    echo "build-appimage: AGENT_DESK_STANDALONE_PYTHON does not contain an executable bin/python${PYTHON_SERIES}" >&2
+    exit 1
+  fi
+else
+  PY_INSTALL_DIR="$BUILD_DIR/python-runtime"
+  echo "Downloading standalone Python ${PYTHON_SERIES}..."
+  "$UV" python install "$PYTHON_SERIES" --install-dir "$PY_INSTALL_DIR" --no-bin >&2
+  PY_ROOT="$(find "$PY_INSTALL_DIR" -mindepth 1 -maxdepth 1 -type d | sort | head -n 1)"
+  if [[ -z "$PY_ROOT" ]]; then
+    echo "build-appimage: uv did not install a standalone Python runtime" >&2
+    exit 1
+  fi
+  PY_BIN="$(find "$PY_ROOT/bin" -maxdepth 1 \( -type f -o -type l \) -name 'python3.*' ! -name '*-config' 2>/dev/null | sort | head -n 1)"
+  if [[ -z "$PY_BIN" || ! -x "$PY_BIN" ]]; then
+    echo "build-appimage: standalone Python runtime has no executable in $PY_ROOT/bin" >&2
+    exit 1
+  fi
 fi
 
 rm -rf "$APPDIR" "$OUT"
 mkdir -p \
-  "$APPDIR/usr/bin" \
-  "$APPDIR/usr/lib" \
-  "$APPDIR/usr/src" \
+  "$APPDIR/usr/lib/python-packages" \
   "$APPDIR/usr/share/applications" \
-  "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+  "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+  "$APPDIR/usr/share/doc/agent-desk"
 
-cp -a "$VENV" "$APPDIR/usr/venv"
-cp -a "$ROOT_DIR/src/." "$APPDIR/usr/src/"
-cp "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$ROOT_DIR/pyproject.toml" "$APPDIR/usr/src/"
+cp -a "$PY_ROOT" "$APPDIR/usr/python"
+SITE="$APPDIR/usr/lib/python-packages"
+BUNDLED_PY="$(find "$APPDIR/usr/python/bin" -maxdepth 1 \( -type f -o -type l \) -name 'python3.*' ! -name '*-config' 2>/dev/null | sort | head -n 1)"
+
+echo "Installing Agent Desk and dependencies into the AppDir..."
+# PySide6-Essentials provides QtCore/QtGui/QtWidgets without pulling the
+# multi-hundred-megabyte WebEngine/Addons meta-package into the AppImage.
+"$UV" pip install --python "$BUNDLED_PY" --target "$SITE" --no-deps "$ROOT_DIR" >&2
+"$UV" pip install --python "$BUNDLED_PY" --target "$SITE" "PySide6-Essentials>=6.8" "httpx>=0.27" "PyYAML>=6.0" >&2
+# Remove bytecode caches so the AppDir stays read-only friendly and smaller.
+find "$SITE" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
+
 cp "$ROOT_DIR/packaging/AppRun" "$APPDIR/AppRun"
 chmod 755 "$APPDIR/AppRun"
 cp "$ROOT_DIR/assets/agent-desk.svg" "$APPDIR/agent-desk.svg"
 cp "$ROOT_DIR/assets/agent-desk.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/agent-desk.svg"
 sed -e 's|@EXEC@|AppRun|g' -e 's|@ICON@|agent-desk|g' \
   "$ROOT_DIR/packaging/agent-desk.desktop.in" > "$APPDIR/agent-desk.desktop"
+chmod 644 "$APPDIR/agent-desk.desktop"
 cp "$APPDIR/agent-desk.desktop" "$APPDIR/usr/share/applications/agent-desk.desktop"
-chmod 644 "$APPDIR/agent-desk.desktop" "$APPDIR/usr/share/applications/agent-desk.desktop"
+cp "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$ROOT_DIR/CHANGELOG.md" "$APPDIR/usr/share/doc/agent-desk/"
 
-TOOL="${APPIMAGETOOL:-}"
-if [[ -z "$TOOL" ]] && command -v appimagetool >/dev/null 2>&1; then
-  TOOL="$(command -v appimagetool)"
-fi
-if [[ -z "$TOOL" || ! -x "$TOOL" ]]; then
-  echo "AppDir staged at: $APPDIR" >&2
-  echo "Install appimagetool (or set APPIMAGETOOL=/path/to/appimagetool), then run this script again." >&2
+if [[ "$STAGE_ONLY" -eq 1 ]]; then
+  echo "Staged AppDir: $APPDIR"
+  echo "Run it with: $APPDIR/AppRun --version"
   exit 0
 fi
 
-ARCH="$ARCH" "$TOOL" "$APPDIR" "$OUT"
+echo "Building AppImage with $TOOL..."
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" "$APPDIR" "$OUT" >&2
+chmod 755 "$OUT"
 echo "Built: $OUT"

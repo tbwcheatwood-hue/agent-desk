@@ -37,10 +37,16 @@ Setup runs real checks against the selected provider:
 
 Provider setup can be checked before any run. For a run, Hermes calls the same local endpoint through its generated `custom:<provider>` configuration.
 
+### Top-bar provider controls
+
+- **Test** runs `check_provider` for the selected workspace/provider/model with a real completion (`completion=True`) and shows the live result in the status line. It never changes the provider selection or falls back.
+- **↻** refreshes the provider's model list from its `/models` endpoint (embedding models are filtered out) and updates the model picker. If the provider is unavailable, the existing selection stays and the error is shown.
+- Setup's **Keys and providers** tab remains the place to enter or clear OpenAI keys and run full multi-check live checks.
+
 ## Recommended local setup
 
 1. Start the provider: the Borg gateway on `127.0.0.1:8080`, LM Studio on `127.0.0.1:1234`, or Ollama on `127.0.0.1:11434`. Load at least one chat model that supports tool calling if you plan to use Coding.
 2. Open **Setup & live checks**, pick the provider and model, then run **Run live checks** (and the full check when you want a real reply).
 3. For Coding, also pass the Tim's MCP Bridge check: it needs `~/.local/bin/tim-mcp-bridge` and one approved project folder.
 
-Ollama was not listening during the recorded live verification, and OpenAI/LM Studio/Ollama completions were not live tested. See the honest matrix in [development.md](development.md#verification-matrix).
+Ollama was not listening during the recorded live verification, and OpenAI/LM Studio/Ollama completions were not live tested. Use `scripts/live_verify.py --provider NAME` when you have the service and credential available; follow [verification.md](verification.md). See the honest matrix in [development.md](development.md#verification-matrix).

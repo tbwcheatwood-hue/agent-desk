@@ -54,3 +54,89 @@ jobs:
 
       - name: Run test suite headless
         run: python -m pytest
+
+  package:
+    name: Build and smoke-test Linux packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+      AGENT_DESK_AUTOSTART: "0"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install packaging and Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            desktop-file-utils \
+            libdbus-1-3 \
+            libegl1 \
+            libgl1 \
+            libxcb-cursor0 \
+            libxcb-icccm4 \
+            libxcb-image0 \
+            libxcb-keysyms1 \
+            libxcb-render-util0 \
+            libxcb-shape0 \
+            libxcb-xkb1 \
+            libxkbcommon-x11-0 \
+            libxkbcommon0 \
+            python3-httpx \
+            python3-pyside6.qtwidgets \
+            python3-yaml
+
+      - name: Download appimagetool
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL -o "$RUNNER_TEMP/tools/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/tools/appimagetool"
+
+      - name: Build Debian package
+        run: ./packaging/build-deb.sh
+
+      - name: Inspect and install Debian package
+        run: |
+          dpkg-deb --info dist/agent-desk_*.deb
+          dpkg-deb --contents dist/agent-desk_*.deb | tee "$RUNNER_TEMP/deb-contents.txt" >/dev/null
+          grep -q '/opt/agent-desk/src/agent_desk/app.py' "$RUNNER_TEMP/deb-contents.txt"
+          grep -q '/usr/bin/agent-desk' "$RUNNER_TEMP/deb-contents.txt"
+          sudo apt-get install -y ./dist/agent-desk_*.deb
+          agent-desk --version
+          smoke_home="$(mktemp -d)"
+          set +e
+          AGENT_DESK_HOME="$smoke_home" AGENT_DESK_AUTOSTART=0 QT_QPA_PLATFORM=offscreen \
+            timeout 5 agent-desk --home "$smoke_home" --no-autostart
+          code=$?
+          set -e
+          if [ "$code" -ne 124 ]; then
+            echo "Installed .deb startup exited with $code (expected timeout 124)" >&2
+            exit 1
+          fi
+
+      - name: Build AppImage
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/tools/appimagetool
+        run: ./packaging/build-appimage.sh
+
+      - name: Smoke-test packaged artifacts
+        run: ./scripts/smoke_package.sh dist
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/agent-desk_*.deb
+            dist/agent-desk-*.AppImage

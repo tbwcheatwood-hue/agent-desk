@@ -7,6 +7,7 @@
 - Tim's MCP Bridge installed at `~/.local/bin/tim-mcp-bridge` for Coding.
 - At least one model backend: Temu Borg gateway, LM Studio, Ollama, or an OpenAI API key. See [providers.md](providers.md).
 - Python packages: `PySide6`, `httpx`, `PyYAML`. Dev extras: `pytest`, `pytest-qt`, `ruff`, `mypy`.
+- Packaging only: `uv` (downloads a standalone Python runtime and installs dependencies into the AppDir) and `appimagetool` (to finish the AppImage). `dpkg-deb` and `desktop-file-utils` are needed for the `.deb` build on Debian/Ubuntu.
 
 Hermes and Tim's Bridge are external dependencies. This repository does not bundle them.
 
@@ -56,11 +57,14 @@ Agent Desk keeps compatibility facades at the original import paths while the im
 agent-desk/
 ├── bin/agent-desk                 launcher (venv python -m agent_desk.app)
 ├── install-linux.sh               per-user launcher, menu entry, desktop shortcut
-├── packaging/                     desktop template, AppRun, .deb and AppImage build scripts
+├── packaging/                     desktop template, AppRun, .deb and self-contained AppImage build scripts
+├── scripts/                       live_verify.py (opt-in live checks), smoke_package.sh
 ├── assets/agent-desk.svg
 ├── pyproject.toml                 metadata, dev extras, ruff/mypy/pytest config
-├── .github/workflows/ci.yml       lint, format check, type check, headless tests
-├── docs/                          architecture, providers, development, troubleshooting, screenshots
+├── CHANGELOG.md                   release history
+├── .github/workflows/ci.yml       verify + Linux package build/smoke jobs
+├── .github/workflows/release.yml  tag release: verify, build, checksums, GitHub Release
+├── docs/                          architecture, providers, development, verification, troubleshooting, screenshots
 ├── src/agent_desk/
 │   ├── contracts.py               WorkspaceScope, ProviderRoute, SessionRef, ToolCapability,
 │   │                              RunEvent, ApprovalRequest, ArtifactRef, ChangeRef,
@@ -72,17 +76,25 @@ agent-desk/
 │   ├── workspace.py               project validation/detection, Node demo, tool capability map
 │   ├── hermes.py                  Runs/Jobs/Sessions client, SSE, event normalization, gateway manager
 │   ├── service.py                 compatibility facade re-exporting Service and helpers
-│   ├── services/                  domain modules: runs, conversations, changes/artifacts,
-│   │                              setup checks, memory, skills, schedules, handoff
+│   ├── services/                  domain modules: runs, recovery, conversations, changes/artifacts,
+│   │                              setup checks, diagnostics, memory, skills, schedules, handoff,
+│   │                              tool permissions, updates
+│   ├── updates.py                 GitHub Releases update check (no auto-install)
+│   ├── release_notes.py           bundled release notes for What's new
 │   ├── app.py                     QApplication entry point and CLI
 │   └── ui/
 │       ├── theme.py               ink-slate palette, copper active, cool green verified, QSS
-│       ├── widgets.py             logo, badges, message bubbles, empty state, background worker
+│       ├── widgets.py             logo, badges, message bubbles, empty state, background worker,
+│       │                          shared scroll/monospace helpers
+│       ├── controllers/           run lifecycle/approvals, provider selection, artifact export, handoff
 │       ├── dialogs/               compatibility package re-exporting all dialog modules
-│       ├── views/                 conversation, timeline, changes, artifacts, inspector panels
-│       └── main_window.py         window shell, layout, navigation, RunWorker, run lifecycle
+│       │                          (setup, approval, memory, skills, schedules, handoff,
+│       │                          permissions/audit, release notes/shortcuts)
+│       ├── views/                 conversation, timeline, changes (file-by-file diff), artifacts,
+│       │                          inspector panels
+│       └── main_window.py         window shell, layout, navigation, and controller wiring
 └── tests/                         contracts, backend, store, providers, hermes, bridge,
-                                   workspace, fixture extraction, and offscreen UI tests
+                                   workspace, recovery, permissions, updates, and offscreen UI tests
 ```
 
 Shared contracts are `WorkspaceScope`, `ProviderRoute`, `SessionRef`, `ToolCapability`, `RunEvent`, `ApprovalRequest`, and `ArtifactRef`, plus supporting records for changes, memory, skills, schedules, and handoffs.
@@ -98,6 +110,8 @@ QT_QPA_PLATFORM=offscreen AGENT_DESK_AUTOSTART=0 PYTHONPATH=src .venv/bin/python
 
 Tests never call live services. Fixtures isolate `AGENT_DESK_HOME` and point `AGENT_DESK_HERMES_RUNTIME_HOME` at an empty folder. Stubs replace network and model calls; tests that use a stub client or provider are labelled in the matrix below.
 
+Live checks are opt-in and separate from pytest. Use `scripts/live_verify.py` for real provider or Bridge checks and follow the safety checklist in [verification.md](verification.md).
+
 Compile, lint, format, and type checks:
 
 ```bash
@@ -107,16 +121,31 @@ ruff format --check .
 mypy src
 ```
 
-CI runs `ruff check .`, `ruff format --check .`, `mypy src`, and the full headless pytest suite with `QT_QPA_PLATFORM=offscreen` on Python 3.12 for pushes and pull requests. See [.github/workflows/ci.yml](../.github/workflows/ci.yml).
+CI has two jobs on pushes and pull requests:
+
+- **verify**: `ruff check .`, `ruff format --check .`, `mypy src`, and the full headless pytest suite with `QT_QPA_PLATFORM=offscreen` on Python 3.12.
+- **package**: builds the `.deb` and AppImage on Ubuntu 24.04, checks package contents, installs and smoke-tests the `.deb`, extracts the AppImage and checks `--version` plus offscreen startup, and uploads both artifacts.
+
+The tag-triggered `.github/workflows/release.yml` repeats verification, builds both packages, runs the smoke test, generates `SHA256SUMS`, and publishes the files with `gh release create`. See [.github/workflows/ci.yml](../.github/workflows/ci.yml) and [.github/workflows/release.yml](../.github/workflows/release.yml).
 
 ## Linux packaging
 
 Both packaging scripts are idempotent and write only under `dist/`:
 
-- **Debian package**: `packaging/build-deb.sh` uses `dpkg-deb` to build `dist/agent-desk_<version>_<arch>.deb`. It installs source under `/opt/agent-desk`, adds an `/usr/bin/agent-desk` wrapper, the desktop entry, icon, docs, and depends on distro packages for Python 3, PySide6, httpx, PyYAML, and Qt runtime libraries.
-- **AppImage recipe**: `packaging/build-appimage.sh` stages `dist/AgentDesk.AppDir` with the app, the local `.venv`, `packaging/AppRun`, desktop entry, and icon. If `appimagetool` is on `PATH` (or `APPIMAGETOOL` is set), it builds `dist/agent-desk-<version>-<arch>.AppImage`; otherwise it leaves the AppDir ready and explains how to finish. Build on the oldest distro you target, because the staged environment uses the local Python interpreter.
+- **Debian package**: `packaging/build-deb.sh` uses `dpkg-deb` to build `dist/agent-desk_<version>_<arch>.deb`. It installs source under `/opt/agent-desk`, adds an `/usr/bin/agent-desk` wrapper, desktop entry, icon, docs, changelog, and depends on distro packages for Python 3, PySide6, httpx, PyYAML, and Qt runtime libraries. It validates the generated desktop file when `desktop-file-validate` is available.
+- **AppImage**: `packaging/build-appimage.sh` downloads a standalone Python runtime with `uv`, installs Agent Desk plus `PySide6-Essentials`, `httpx`, and `PyYAML` into `usr/lib/python-packages`, and stages `dist/AgentDesk.AppDir` with `packaging/AppRun`. It does not copy the local `.venv` or depend on the host Python at runtime. `AppRun` selects the bundled runtime from `usr/python/bin`. Use `--stage-only` to stop before `appimagetool`; otherwise `appimagetool` must be on `PATH` (or `APPIMAGETOOL` must point to it) or the script exits non-zero. Set `AGENT_DESK_STANDALONE_PYTHON` to an unpacked standalone Python root, `AGENT_DESK_UV` to a `uv` binary, or `ARCH` for another architecture. `uv` is required in all cases to install dependencies.
 
-Neither script was run as part of the live verification matrix; both pass `bash -n`.
+Local build and smoke commands:
+
+```bash
+./packaging/build-deb.sh
+APPIMAGETOOL=/path/to/appimagetool ./packaging/build-appimage.sh
+./scripts/smoke_package.sh dist
+```
+
+`scripts/smoke_package.sh` checks `.deb` metadata/contents and desktop validation, then extracts the AppImage, runs `AppRun --version`, and checks that an offscreen startup stays alive for 5 seconds with a temporary home.
+
+Local verification on 2026-12-20 (Ubuntu, Python 3.14 host): `.deb` built and inspected; self-contained AppDir built (about 355 MB uncompressed, primarily bundled Python and PySide6); AppImage built (about 101 MB); `scripts/smoke_package.sh dist` passed, including AppImage offscreen startup. The GitHub Actions packaging and release jobs were added but not observed running on GitHub yet.
 
 ## Screenshot assets
 
@@ -139,10 +168,14 @@ Tested live on the build machine on 2026-12-20 with Hermes v1.0.7, live Borg `qw
 | Schedules (Hermes cron) | **Live tested** | Job `1e9d82e4e9f1` in the live Personal profile (`in 2m`, one-shot, local delivery). Manual run completed (`last_status ok`, delivery `nothing sent`). The due run fired at 01:04:27; Hermes history shows two completed entries total (one manual, one due). Final state `completed`, repeat `1/1`, `next_run_at: null`. No repeated firing observed. |
 | UI rendering | **Offscreen only** | MainWindow, Setup dialog, and tabs were rendered offscreen and captured in `docs/screenshots/`. Not viewed on a physical display. |
 | Approval dialog with a live approval click | **Live tested (offscreen)** | Seven real approval dialogs were shown and answered with `Approve once` in the isolated Build run above; the Stop test also closed a live approval dialog through the Stop button. The dialog was rendered offscreen, not on a physical display. |
-| Undo button / `ide_patch_undo` | **Not live tested** | Implemented through the Bridge tool and shown in Changes; no live undo run was performed. |
-| Memory / Skills / Schedules / Handoff dialogs | **Not clicked through live** | Backend operations are live tested; these dialogs were structurally exercised in tests, not used end-to-end on screen. |
-| OpenAI, LM Studio, Ollama live completions | **Not live tested** | Implemented with explicit selection and no fallback. OpenAI key storage (session vs profile `.env` 0600) is unit tested with a placeholder key; no real completion was run against these three providers. Ollama was not listening. |
-| Automated tests | **Passing** | 19 tests passed at the time of the live run (contracts, backend, fixture extraction, offscreen UI). The suite was expanded afterward with dedicated Hermes, provider, store, Bridge, workspace, and UI flow tests; run `pytest` for the current count. |
+| Bridge undo (`ide_patch_preview` → `ide_patch_apply` → `ide_patch_undo`) | **Live tested via script** | `scripts/live_verify.py --bridge ~/.local/bin/tim-mcp-bridge` on 2026-12-20 in a disposable demo project under `/tmp`: Bridge 1.0.0 applied a one-line fix to `src/habit.js`, then a fresh Bridge process called `ide_patch_undo` and restored the file byte-for-byte. The full Hermes Changes-tab Undo button flow was not re-run live; its UI path is covered by headless tests. |
+| Memory / Skills / Schedules / Handoff dialogs | **Not clicked through live** | Backend operations are live tested; these dialogs were structurally exercised in tests, not used end-to-end on screen. The new Approvals & permissions, release notes, and shortcut dialogs are also headless tested only. |
+| Run recovery after crash or lost connection | **Unit/headless tested only** | Recovery logic uses stored active runs and stub/real Hermes clients in tests; a real interrupted Hermes run has not been live tested yet. See [verification.md](verification.md#manual-ui-checklist). |
+| Conversation search/rename/archive/delete/export, old-activity cleanup | **Unit/headless tested only** | Covered by automated store/service/UI tests; not clicked through live. |
+| Diagnostics export, permission grants/revoke/audit, provider test/refresh, shortcut/dialog flows | **Unit/headless tested only** | Covered by automated tests with stubs; no live provider completion was run for the top-bar Test action. |
+| Update check and release notes | **Unit/headless tested only** | GitHub release lookup is mocked in tests; no real published release was checked yet. Nothing installs automatically. |
+| OpenAI, LM Studio, Ollama live completions | **Not live tested** | Implemented with explicit selection and no fallback. OpenAI key storage (session vs profile `.env` 0600) is unit tested with a placeholder key; no real completion was run against these three providers. Ollama was not listening. Use `scripts/live_verify.py --provider NAME` when services and keys are available. |
+| Automated tests | **Run locally and in CI** | The expanded suite covers contracts, backend, store, providers, Hermes, Bridge, workspace, fixture extraction, recovery, conversations, diagnostics, permissions, updates, controllers, diff parsing, and headless UI flows. Run `pytest` or CI for the current count. |
 
 Both live tests in this round used a fresh isolated test home and alternate localhost ports 8660/8661, because the installed app was open on the default ports 8650/8651. The installed app's gateways and data were not touched.
 
@@ -153,4 +186,5 @@ Both live tests in this round used a fresh isolated test home and alternate loca
 - The separate-gateway design relies on Hermes's one-gateway-per-host check being tied to `HERMES_HOME`; a future Hermes release may change that.
 - `.desktop` launching depends on a desktop session with a working Qt platform plugin. The tested paths are the launcher script and offscreen Qt.
 - The screenshots were not viewed on a physical monitor.
-- Agent Desk never commits, pushes, deploys, or publishes without your action. There is no auto-update mechanism.
+- The AppImage bundles a standalone Python runtime and PySide6-Essentials; build it on the oldest glibc distribution you target.
+- Agent Desk never commits, pushes, deploys, or publishes without your action. The update check is optional and only reports a newer GitHub release; it does not download or install updates.
