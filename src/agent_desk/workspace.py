@@ -178,7 +178,13 @@ def create_demo_project(parent: str | Path) -> ProjectProfile:
     return detect_project(root)
 
 
-def tool_caps(workspace: str, mode: str, project_root: str | None) -> tuple[list[str], list[str]]:
+def tool_caps(
+    workspace: str,
+    mode: str,
+    project_root: str | None,
+    *,
+    sandbox_available: bool | None = None,
+) -> tuple[list[str], list[str]]:
     """Return (read tools, write tools) for a workspace mode."""
     if workspace == PERSONAL:
         return [], []
@@ -199,7 +205,9 @@ def tool_caps(workspace: str, mode: str, project_root: str | None) -> tuple[list
         "build_plan",
         "build_adapters",
     ]
-    write = []
+    write: list[str] = []
     if mode == "build":
-        write = ["ide_patch_apply", "ide_patch_undo", "build_run"]
+        write = ["ide_patch_apply", "ide_patch_undo"]
+        if sandbox_available is not False:
+            write.append("build_run")
     return read, write

@@ -93,3 +93,53 @@ def test_undo_validation_errors(desk):
     )
     with pytest.raises(ScopeError, match="Switch to Build mode"):
         desk.undo_change("chg-ask")
+
+
+def test_undo_targets_worktree_marks_checks_out_of_date_and_exports_patch(desk, monkeypatch, tmp_path):
+    import stat
+
+    conv, profile = _change(desk, change_id="chg-wt", patch_id="patch-wt-123")
+    wt_dir = tmp_path / "wt-copy"
+    wt_dir.mkdir()
+    desk.store.add_change(
+        {
+            "id": "chg-wt",
+            "workspace": CODING,
+            "session_id": conv.session_id,
+            "run_id": "run-wt",
+            "patch_id": "patch-wt-123",
+            "diff": "--- a/src/habit.js\n+++ b/src/habit.js\n@@ -1 +1 @@\n-old\n+new\n",
+            "files": ["src/habit.js"],
+            "status": "applied",
+            "created_at": time.time(),
+            "meta": {"worktree_root": str(wt_dir)},
+        }
+    )
+    seen_env: list[dict[str, str]] = []
+    marked: list[tuple[str, str, str, str]] = []
+
+    def fake_call(launcher, env, name, args, timeout=60.0):
+        seen_env.append(dict(env))
+        return {"ok": True}
+
+    def fake_mark(workspace, session_id, reason, *, run_id=""):
+        marked.append((workspace, session_id, reason, run_id))
+        return 1
+
+    monkeypatch.setattr(artifacts_mod, "call_bridge_tool", fake_call)
+    monkeypatch.setattr(desk, "mark_checks_out_of_date", fake_mark)
+    res = desk.undo_change("chg-wt")
+    assert res["ok"] is True
+    assert seen_env[0]["BRIDGE_WORKSPACE"] == str(wt_dir.resolve())
+    assert seen_env[0]["BRIDGE_WORKSPACE"] != profile.root
+    assert marked == [(CODING, conv.session_id, "Patch patch-wt-123 was undone.", "run-wt")]
+
+    exported = desk.export_change_patch("chg-wt")
+    assert exported.exists() and exported.parent == desk.paths.exports_dir / "patches"
+    assert stat.S_IMODE(exported.stat().st_mode) == 0o600
+    assert "-old\n+new" in exported.read_text(encoding="utf-8")
+
+    # Refuses to fall back to the main checkout if the recorded worktree vanished.
+    wt_dir.rmdir()
+    with pytest.raises(ScopeError, match="Refusing to undo against the main checkout"):
+        desk.undo_change("chg-wt")

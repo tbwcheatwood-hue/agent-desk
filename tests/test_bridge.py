@@ -184,13 +184,16 @@ def test_bridge_env_readonly_and_build_modes(tmp_path):
     assert readonly_env["BRIDGE_READ_ONLY"] == "true" and readonly_env["BRIDGE_WRITE_ALLOW"] == "."
     assert readonly_env["BRIDGE_ALLOWED_OPERATIONS"] == "test"
     assert readonly_env["BRIDGE_IDE_URL"] == "http://127.0.0.1:8787"
+    assert readonly_env["BRIDGE_SANDBOX"] == "bwrap"
     build_env = bridge_env(str(project), str(data_dir), readonly=False, allowed_operations=["test", "lint"])
     assert build_env["BRIDGE_READ_ONLY"] == "false"
     assert build_env["BRIDGE_WRITE_ALLOW"].split(",") == write_allow_for(project)
     assert build_env["BRIDGE_ALLOWED_OPERATIONS"] == "test,lint"
+    assert build_env["BRIDGE_SANDBOX"] == "bwrap"
     override = bridge_env(str(project), str(data_dir), readonly=False, write_allow=["."], ide_url="http://127.0.0.1:9999")
     assert override["BRIDGE_WRITE_ALLOW"] == "." and override["BRIDGE_IDE_URL"] == "http://127.0.0.1:9999"
     assert override["BRIDGE_ALLOWED_OPERATIONS"] == ""
+    assert override["BRIDGE_SANDBOX"] == "bwrap"
 
 
 def _tools(names, schema=True):
@@ -259,15 +262,19 @@ def test_probe_bridge_build_mode_skips_readonly_write_probe(monkeypatch, tmp_pat
     tools = _tools([*EXPECTED_READ_TOOLS, "build_run"])
 
     def handler(name, args):
-        if name in ("bridge_health", "ide_read_file"):
+        if name == "bridge_health":
+            return {"ok": True, "sandbox": {"available": True, "backend": "bwrap"}}
+        if name == "ide_read_file":
             return {"ok": True}
         raise AssertionError(name)
 
     monkeypatch.setattr(bridge_mod, "MCPStdioClient", _fake_mcp_factory(tools, handler, calls))
     result = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=False, allowed_operations=["test"])
     assert result.ok is True and "read-only=false" in result.detail and "not tested" in result.detail
+    assert result.data["sandbox_available"] is True
     assert calls[0]["env"]["BRIDGE_READ_ONLY"] == "false"
     assert calls[0]["env"]["BRIDGE_ALLOWED_OPERATIONS"] == "test"
+    assert calls[0]["env"]["BRIDGE_SANDBOX"] == "bwrap"
     assert all(c.get("tool") != "ide_write_file" for c in calls)
 
 
@@ -435,3 +442,120 @@ def test_fake_server_file_is_executable(fake_launcher):
     # Guards against a broken fixture masking protocol failures.
     assert os.access(fake_launcher, os.X_OK)
     assert stat.S_IMODE(Path(fake_launcher).stat().st_mode) & 0o111
+
+
+def test_mcp_client_strips_secret_env_vars_before_spawn(tmp_path):
+    dump_script = tmp_path / "env-bridge"
+    dump_script.write_text(
+        textwrap.dedent(
+            """\
+            #!/usr/bin/env python3
+            import json, os, sys
+            for line in sys.stdin:
+                req = json.loads(line)
+                if req.get("id") is None:
+                    continue
+                if req.get("method") == "initialize":
+                    res = {"protocolVersion": "2025-11-25", "serverInfo": {"name": "env-test"}}
+                else:
+                    res = {"content": [{"type": "text", "text": json.dumps({"ok": True, "keys": sorted(os.environ.keys())})}]}
+                print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": res}), flush=True)
+            """
+        ),
+        encoding="utf-8",
+    )
+    dump_script.chmod(0o755)
+    injected = {
+        "BRIDGE_WORKSPACE": "/tmp/ws",
+        "BRIDGE_SANDBOX": "bwrap",
+        "OPENAI_API_KEY": "sk-1",
+        "BORG_GATEWAY_KEY": "bk-2",
+        "API_SERVER_KEY": "ak-3",
+        "ANTHROPIC_API_KEY": "ant-4",
+        "LM_API_KEY": "lm-5",
+        "GITHUB_TOKEN": "gh-6",
+        "AWS_SECRET": "aws-7",
+        "custom_secret_value": "sec-8",
+        "SAFE_FLAG": "yes",
+    }
+    with MCPStdioClient(str(dump_script), injected, timeout=5.0) as client:
+        client.initialize()
+        res = client.call_tool("dump_env", {})
+    keys = set(res["keys"])
+    assert {"BRIDGE_WORKSPACE", "BRIDGE_SANDBOX", "SAFE_FLAG"} <= keys
+    for forbidden in (
+        "OPENAI_API_KEY",
+        "BORG_GATEWAY_KEY",
+        "API_SERVER_KEY",
+        "ANTHROPIC_API_KEY",
+        "LM_API_KEY",
+        "GITHUB_TOKEN",
+        "AWS_SECRET",
+        "custom_secret_value",
+    ):
+        assert forbidden not in keys
+
+
+def test_check_sandbox_availability_variants(monkeypatch):
+    assert bridge_mod.check_sandbox_availability({"sandbox": {"available": True, "backend": "bwrap"}}) == (True, "bwrap available")
+    assert bridge_mod.check_sandbox_availability({"health": {"sandbox": {"available": False, "detail": "userns disabled"}}}) == (
+        False,
+        "userns disabled",
+    )
+    monkeypatch.setattr(bridge_mod.shutil, "which", lambda name: None)
+    ok, detail = bridge_mod.check_sandbox_availability(None)
+    assert ok is False and "not installed" in detail
+
+    class _Proc:
+        def __init__(self, rc, stderr=""):
+            self.returncode = rc
+            self.stderr = stderr
+            self.stdout = ""
+
+    monkeypatch.setattr(bridge_mod.shutil, "which", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(bridge_mod.subprocess, "run", lambda *a, **k: _Proc(1, "No permissions to create new namespace"))
+    ok2, detail2 = bridge_mod.check_sandbox_availability({})
+    assert ok2 is False and "smoke check failed" in detail2 and "namespace" in detail2
+
+    monkeypatch.setattr(bridge_mod.subprocess, "run", lambda *a, **k: _Proc(0))
+    ok3, detail3 = bridge_mod.check_sandbox_availability(None)
+    assert ok3 is True and "/usr/bin/bwrap" in detail3
+
+
+def test_probe_bridge_blocks_write_mode_when_sandbox_unavailable(monkeypatch, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "README.md").write_text("hello", encoding="utf-8")
+    calls: list = []
+    tools = _tools([*EXPECTED_READ_TOOLS, "build_run"])
+
+    def handler(name, args):
+        if name == "bridge_health":
+            return {"ok": True, "health": {"sandbox": {"available": False, "backend": "bwrap", "detail": "no userns"}}}
+        if name == "ide_read_file":
+            return {"ok": True}
+        if name == "ide_write_file":
+            return {"ok": False, "error": {"code": "READ_ONLY"}}
+        raise AssertionError(name)
+
+    monkeypatch.setattr(bridge_mod, "MCPStdioClient", _fake_mcp_factory(tools, handler, calls))
+    write_res = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=False)
+    assert write_res.ok is False and write_res.state == "sandbox_unavailable"
+    assert write_res.data["sandbox_available"] is False and "no userns" in write_res.data["sandbox_detail"]
+    assert "bubblewrap" in write_res.detail
+
+    ro_res = probe_bridge("/fake", str(project), str(tmp_path / "data"), readonly=True)
+    assert ro_res.ok is True and ro_res.data["sandbox_available"] is False
+
+
+def test_plan_named_check_calls_build_plan_only(monkeypatch):
+    seen: list = []
+
+    def fake_call(launcher, env, tool, arguments, timeout=90.0):
+        seen.append((launcher, tool, arguments, timeout))
+        return {"ok": True, "operation": arguments["operation"], "command": ["pytest"]}
+
+    monkeypatch.setattr(bridge_mod, "call_bridge_tool", fake_call)
+    plan = bridge_mod.plan_named_check("/fake", {"BRIDGE_SANDBOX": "bwrap"}, "test", timeout=15.0)
+    assert plan["command"] == ["pytest"]
+    assert seen == [("/fake", "build_plan", {"project": ".", "operation": "test"}, 15.0)]
