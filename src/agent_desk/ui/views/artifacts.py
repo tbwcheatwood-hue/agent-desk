@@ -21,10 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..widgets import Badge, SectionLabel, _mono_edit
+from .run_deck import LOG_PREVIEW_CHARS, classify_check_artifact, should_defer_log
 
 
 class ArtifactsView(QWidget):
-    """Primary Artifacts tab with artifact list and detail viewer."""
+    """Primary Artifacts tab with artifact list, honest badges, and deferred log viewer."""
 
     def __init__(
         self,
@@ -39,6 +40,8 @@ class ArtifactsView(QWidget):
         super().__init__(parent)
         self._artifacts: list[dict[str, Any]] = []
         self._scope: Any = None
+        self._current_snapshot_id: str = ""
+        self._full_content: str = ""
         self._on_rerun_check = on_rerun_check
         self._selected_operation = ""
         lay = QVBoxLayout(self)
@@ -81,15 +84,25 @@ class ArtifactsView(QWidget):
         self.artifact_verified_badge = Badge("", "not checked")
         self.artifact_verified_badge.setVisible(False)
         head.addWidget(self.artifact_verified_badge)
+        self.artifact_secondary_badge = Badge("", "out_of_date")
+        self.artifact_secondary_badge.setVisible(False)
+        head.addWidget(self.artifact_secondary_badge)
         rl.addLayout(head)
         self.artifact_meta = QLabel("")
         self.artifact_meta.setObjectName("faint")
+        self.artifact_meta.setTextFormat(Qt.TextFormat.PlainText)
         self.artifact_meta.setWordWrap(True)
         self.artifact_meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         rl.addWidget(self.artifact_meta)
         self.artifact_view = _mono_edit("", object_name="codeMuted")
         self.artifact_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         rl.addWidget(self.artifact_view, 1)
+        self.artifact_load_full_btn = QPushButton("Load full output")
+        self.artifact_load_full_btn.setObjectName("ghost")
+        self.artifact_load_full_btn.setAccessibleName("Load full artifact output")
+        self.artifact_load_full_btn.clicked.connect(self._load_full_output)
+        self.artifact_load_full_btn.setVisible(False)
+        rl.addWidget(self.artifact_load_full_btn, 0, Qt.AlignmentFlag.AlignLeft)
         arow = QHBoxLayout()
         self.artifact_open_btn = QPushButton("Open file in default app")
         self.artifact_open_btn.setObjectName("ghost")
@@ -123,17 +136,27 @@ class ArtifactsView(QWidget):
         workspace: str,
         session_id: str | None,
         scope: Any = None,
+        *,
+        current_snapshot_id: str = "",
     ) -> None:
         self._artifacts = list(artifacts)
         self._scope = scope
+        self._current_snapshot_id = current_snapshot_id
         self._selected_operation = ""
+        self._full_content = ""
         self.artifacts_list.blockSignals(True)
         self.artifacts_list.clear()
         for a in self._artifacts:
             flags = []
-            if a.get("verified"):
-                flags.append("VERIFIED")
             kind = str(a.get("kind") or "artifact")
+            if kind in ("check_result", "check"):
+                _pstate, plabel, extras, _ood = classify_check_artifact(a, current_snapshot_id=current_snapshot_id)
+                if plabel in ("VERIFIED", "OUT OF DATE", "FIXTURE", "FAILED"):
+                    flags.append(plabel)
+                for _es, el in extras:
+                    flags.append(el)
+            elif a.get("verified"):
+                flags.append("VERIFIED")
             label = f"{a.get('title') or kind}\n{kind.replace('_', ' ').upper()}" + (f"  ·  {', '.join(flags)}" if flags else "")
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, a.get("id"))
@@ -141,7 +164,7 @@ class ArtifactsView(QWidget):
         self.artifacts_list.blockSignals(False)
         self.artifacts_hint.setText(
             f"{len(self._artifacts)} artifact(s) for this {workspace.title()} conversation. "
-            "VERIFIED marks only come from a real successful check."
+            "VERIFIED marks only come from a real successful, current check."
             if session_id
             else f"{len(self._artifacts)} recent artifact(s) in {workspace.title()}. Open a conversation to see its own artifacts."
         )
@@ -155,22 +178,39 @@ class ArtifactsView(QWidget):
             )
             self.artifact_view.setPlainText("")
             self.artifact_verified_badge.setVisible(False)
+            self.artifact_secondary_badge.setVisible(False)
+            self.artifact_load_full_btn.setVisible(False)
             self.artifact_open_btn.setEnabled(False)
             self.artifact_export_btn.setEnabled(False)
             self.artifact_rerun_btn.setEnabled(False)
+
+    def _load_full_output(self, checked: bool = False) -> None:
+        if self._full_content:
+            self.artifact_view.setPlainText(self._full_content)
+        self.artifact_load_full_btn.setVisible(False)
 
     def select(self, row: int) -> None:
         if row < 0 or row >= len(self._artifacts):
             return
         a = self._artifacts[row]
+        kind = str(a.get("kind") or "")
         self.artifact_title.setText(str(a.get("title") or "Artifact"))
-        if a.get("verified"):
+        self.artifact_secondary_badge.setVisible(False)
+        if kind in ("check_result", "check"):
+            pstate, plabel, extras, _ood = classify_check_artifact(a, current_snapshot_id=self._current_snapshot_id)
+            self.artifact_verified_badge.set_state(pstate, plabel)
+            self.artifact_verified_badge.setVisible(True)
+            if extras:
+                estate, elabel = extras[0]
+                self.artifact_secondary_badge.set_state(estate, elabel)
+                self.artifact_secondary_badge.setVisible(True)
+        elif a.get("verified"):
             self.artifact_verified_badge.set_state("verified", "VERIFIED")
             self.artifact_verified_badge.setVisible(True)
         else:
             self.artifact_verified_badge.set_state(
                 "not checked",
-                "NOT VERIFIED" if a.get("kind") in ("diff", "final_answer", "report", "build_output") else "UNVERIFIED",
+                "NOT VERIFIED" if kind in ("diff", "final_answer", "report", "build_output") else "UNVERIFIED",
             )
             self.artifact_verified_badge.setVisible(True)
         meta_bits = [
@@ -186,6 +226,8 @@ class ArtifactsView(QWidget):
             meta_bits.append(f"exit code: {meta['exit_code']}")
         if meta.get("operation"):
             meta_bits.append(f"operation: {meta['operation']}")
+        if meta.get("out_of_date") and meta.get("out_of_date_reason"):
+            meta_bits.append(f"out of date: {meta['out_of_date_reason']}")
         self.artifact_meta.setText("  ·  ".join(meta_bits))
         content = str(a.get("content") or "")
         if not content and a.get("path"):
@@ -193,7 +235,16 @@ class ArtifactsView(QWidget):
                 f"Build output stored at:\n{a['path']}\n\n"
                 "(Content is on disk and was produced by the approved check inside Tim's MCP Bridge sandbox.)"
             )
-        self.artifact_view.setPlainText(content or "(empty artifact)")
+        self._full_content = content
+        deferred, byte_count = should_defer_log(content)
+        if deferred:
+            self.artifact_view.setPlainText(
+                f"{content[:LOG_PREVIEW_CHARS]}\n\n… (preview of first {LOG_PREVIEW_CHARS:,} chars; {byte_count:,} bytes total)"
+            )
+            self.artifact_load_full_btn.setVisible(True)
+        else:
+            self.artifact_view.setPlainText(content or "(empty artifact)")
+            self.artifact_load_full_btn.setVisible(False)
         path = str(a.get("path") or "")
         self.artifact_open_btn.setEnabled(bool(path and Path(path).exists()))
         self.artifact_export_btn.setEnabled(True)

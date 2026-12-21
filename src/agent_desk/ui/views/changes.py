@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 
 from ..widgets import Badge, _mono_edit, _scroll, clear_layout
 
+DIFF_DEFER_LINES = 400
+DIFF_DEFER_BYTES = 20_480
 _HUNK_RE = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@")
 
 
@@ -174,6 +176,8 @@ class ChangesView(QWidget):
         scope: Any,
         running: bool,
         on_undo: Callable[[str, dict[str, Any]], None],
+        *,
+        on_export_patch: Callable[[str], None] | None = None,
     ) -> None:
         clear_layout(self.changes_layout)
         self.changes_hint.setText(
@@ -195,6 +199,8 @@ class ChangesView(QWidget):
             return
         for ch in changes:
             status = str(ch.get("status") or "proposed")
+            raw_meta = ch.get("meta")
+            meta_dict: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
             card = QFrame()
             card.setObjectName("card")
             cl = QVBoxLayout(card)
@@ -205,6 +211,7 @@ class ChangesView(QWidget):
             files = ch.get("files") or []
             title = QLabel(", ".join(files) if files else f"Patch {str(ch.get('patch_id') or '')[:12]}")
             title.setObjectName("h3")
+            title.setTextFormat(Qt.TextFormat.PlainText)
             title.setWordWrap(True)
             head.addWidget(title, 1)
             stamp = time.strftime("%b %d, %H:%M", time.localtime(ch.get("created_at") or time.time()))
@@ -217,41 +224,89 @@ class ChangesView(QWidget):
                 f"session: {str(ch.get('session_id') or '')[-10:]}"
             )
             meta.setObjectName("faint")
+            meta.setTextFormat(Qt.TextFormat.PlainText)
             meta.setWordWrap(True)
             meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             cl.addWidget(meta)
+            applied_note = (
+                "Applied in worktree — not applied to your main checkout. Undo is available in Build mode."
+                if meta_dict.get("worktree_root")
+                else "Applied in worktree (not applied to your main checkout). Undo is available in Build mode."
+            )
             state_note = QLabel(
                 {
                     "proposed": "Proposed diff — not applied to the project yet.",
-                    "applied": "Applied by Tim's MCP Bridge after approval. Undo is available in Build mode.",
+                    "applied": applied_note,
                     "undone": "Undone by Tim's MCP Bridge. The file is restored to its state before this patch.",
+                    "stale": "Stale — worktree changed after preview; refresh the diff before approving.",
                 }.get(status, f"Patch state: {status}.")
             )
-            state_note.setObjectName("faint")
+            state_note.setObjectName("error" if status == "stale" else "faint")
+            state_note.setTextFormat(Qt.TextFormat.PlainText)
             state_note.setWordWrap(True)
             state_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             cl.addWidget(state_note)
             diff = str(ch.get("diff") or "")
             if diff:
-                parsed = parse_unified_diff(diff)
-                if parsed:
-                    for file_entry in parsed:
-                        file_head = QLabel(f"File: {file_entry.get('path') or 'file'}")
-                        file_head.setObjectName("h3")
-                        file_head.setWordWrap(True)
-                        cl.addWidget(file_head)
-                        view = _mono_edit(format_diff_file_lines(file_entry), object_name="codeMuted")
+                line_count = len(diff.splitlines())
+                byte_count = len(diff.encode("utf-8"))
+
+                def _render_diff(target_layout: QVBoxLayout, text: str) -> None:
+                    parsed = parse_unified_diff(text)
+                    if parsed:
+                        for file_entry in parsed:
+                            file_head = QLabel(f"File: {file_entry.get('path') or 'file'}")
+                            file_head.setObjectName("h3")
+                            file_head.setTextFormat(Qt.TextFormat.PlainText)
+                            file_head.setWordWrap(True)
+                            target_layout.addWidget(file_head)
+                            view = _mono_edit(format_diff_file_lines(file_entry), object_name="codeMuted")
+                            view.setMaximumHeight(230)
+                            view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+                            view.setAccessibleName(f"Diff for {file_entry.get('path') or 'file'}")
+                            target_layout.addWidget(view)
+                    else:
+                        view = _mono_edit(text, object_name="codeMuted")
                         view.setMaximumHeight(230)
                         view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-                        view.setAccessibleName(f"Diff for {file_entry.get('path') or 'file'}")
-                        cl.addWidget(view)
+                        target_layout.addWidget(view)
+
+                if line_count > DIFF_DEFER_LINES or byte_count > DIFF_DEFER_BYTES:
+                    diff_box = QVBoxLayout()
+                    defer_lbl = QLabel(f"Large diff deferred ({line_count:,} lines, {byte_count:,} bytes).")
+                    defer_lbl.setObjectName("muted")
+                    load_btn = QPushButton("Load full diff")
+                    load_btn.setObjectName("ghost")
+                    load_btn.setAccessibleName(f"Load full diff for {title.text()}")
+                    loaded = {"done": False}
+
+                    def _expand(
+                        checked: bool = False,
+                        text: str = diff,
+                        box: QVBoxLayout = diff_box,
+                        btn: QPushButton = load_btn,
+                        st: dict[str, bool] = loaded,
+                    ) -> None:
+                        if st["done"]:
+                            return
+                        st["done"] = True
+                        _render_diff(box, text)
+                        btn.setVisible(False)
+
+                    load_btn.clicked.connect(_expand)
+                    cl.addWidget(defer_lbl)
+                    cl.addWidget(load_btn, 0, Qt.AlignmentFlag.AlignLeft)
+                    cl.addLayout(diff_box)
                 else:
-                    view = _mono_edit(diff, object_name="codeMuted")
-                    view.setMaximumHeight(230)
-                    view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-                    cl.addWidget(view)
+                    _render_diff(cl, diff)
             actions = QHBoxLayout()
             actions.addStretch(1)
+            if on_export_patch is not None:
+                export_btn = QPushButton("Export patch (.diff)")
+                export_btn.setObjectName("ghost")
+                export_btn.setAccessibleName(f"Export patch {ch['id']}")
+                export_btn.clicked.connect(lambda checked=False, cid=ch["id"]: on_export_patch(cid))
+                actions.addWidget(export_btn)
             if status == "applied" and ch.get("patch_id"):
                 undo = QPushButton("Undo patch (Bridge)" if (scope and scope.mode == "build") else "Undo requires Build mode")
                 undo.setObjectName("ghost")

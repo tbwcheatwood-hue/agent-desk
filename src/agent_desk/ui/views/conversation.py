@@ -179,13 +179,19 @@ class ConversationView(QWidget):
                 bubble = MessageBubble(role, str(m.get("content") or ""), meta, parent=self.msg_host)
                 self.msg_layout.addWidget(bubble)
         self.msg_layout.addStretch(1)
-        QTimer.singleShot(0, self.scroll_to_bottom)
+        QTimer.singleShot(0, self, lambda: self.scroll_to_bottom(force=True))
 
-    def scroll_to_bottom(self) -> None:
+    def is_near_bottom(self, threshold: int = 40) -> bool:
         bar = self.chat_scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        return (bar.maximum() - bar.value()) <= threshold
+
+    def scroll_to_bottom(self, *, force: bool = False) -> None:
+        if force or self.is_near_bottom():
+            bar = self.chat_scroll.verticalScrollBar()
+            bar.setValue(bar.maximum())
 
     def append_message_bubble(self, role: str, content: str, meta: str = "", *, streaming: bool = False) -> MessageBubble:
+        was_near_bottom = self.is_near_bottom()
         if self.empty_state.isVisible():
             self.empty_state.setVisible(False)
         count = self.msg_layout.count()
@@ -195,5 +201,6 @@ class ConversationView(QWidget):
         bubble = MessageBubble(role, content, meta, streaming=streaming, parent=self.msg_host)
         self.msg_layout.addWidget(bubble)
         self.msg_layout.addStretch(1)
-        QTimer.singleShot(0, self.scroll_to_bottom)
+        if was_near_bottom:
+            QTimer.singleShot(0, self, lambda: self.scroll_to_bottom(force=True))
         return bubble

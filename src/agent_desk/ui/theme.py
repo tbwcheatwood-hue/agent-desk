@@ -64,6 +64,21 @@ STATE_COLORS = {
     "undone": ("muted", "raised"),
     "reverted": ("muted", "raised"),
     "forgotten": ("faint", "raised"),
+    "reconnecting": ("blue", "blue_soft"),
+    "stop_requested": ("amber", "amber_soft"),
+    "acceptance_unknown": ("amber", "amber_soft"),
+    "outcome_unknown": ("amber", "amber_soft"),
+    "stale": ("red", "red_soft"),
+    "out_of_date": ("amber", "amber_soft"),
+    "fixture": ("violet", "violet_soft"),
+    "delivery_failed": ("red", "red_soft"),
+    "delivery_unverified": ("amber", "amber_soft"),
+    "blocked_local_only": ("red", "red_soft"),
+    "sandbox_unavailable": ("red", "red_soft"),
+    "unverified": ("amber", "amber_soft"),
+    "local_verified": ("green", "green_soft"),
+    "remote_cloud": ("violet", "violet_soft"),
+    "waiting_for_approval": ("amber", "amber_soft"),
 }
 
 UI_FONTS = ["Inter", "Cantarell", "Noto Sans", "DejaVu Sans", "Liberation Sans"]

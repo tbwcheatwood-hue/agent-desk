@@ -521,7 +521,7 @@ def test_shortcuts_accessibility_and_focus_styles(desk, monkeypatch):
     assert window.shortcut_search.key().toString() == "Ctrl+F"
     assert window.shortcut_shortcuts.key().toString() == "F1"
     assert window.shortcut_setup.key().toString() == "Ctrl+,"
-    assert [sc.key().toString() for sc in window.tab_shortcuts] == ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"]
+    assert [sc.key().toString() for sc in window.tab_shortcuts] == ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"]
     window._focus_conversation_search()
     QApplication.processEvents()
     assert window.conv_search.hasFocus() is True or QApplication.focusWidget() is window.conv_search

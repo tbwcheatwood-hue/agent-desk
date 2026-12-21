@@ -7,6 +7,7 @@ from .common import _header, _mono_edit, _scroll, _spawn
 from .handoff import HandoffDialog
 from .memory import MemoryDialog
 from .permissions import PermissionsDialog
+from .route_inspector import RouteInspectorDialog
 from .schedules import SchedulesDialog
 from .setup import SetupDialog
 from .shortcuts import ShortcutsDialog
@@ -21,6 +22,7 @@ __all__ = [
     "SchedulesDialog",
     "HandoffDialog",
     "PermissionsDialog",
+    "RouteInspectorDialog",
     "ReleaseNotesDialog",
     "ShortcutsDialog",
     "_spawn",
