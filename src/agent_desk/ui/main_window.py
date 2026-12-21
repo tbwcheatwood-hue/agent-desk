@@ -83,6 +83,7 @@ class MainWindow(QMainWindow):
         self.session_by_workspace: dict[str, str | None] = {PERSONAL: None, CODING: None}
         self.run_controller = RunController(service)
         self._auto_start = auto_start
+        self._closed = False
         self._recovery_started = False
         self._last_recovered: list[dict[str, Any]] = []
         self._recovery_retry: dict[str, str] = {}
@@ -485,6 +486,8 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ startup
     def _startup(self) -> None:
+        if self._closed:
+            return
         self._load_provider_controls()
         self._refresh_conversations()
         self._refresh_inspector()
@@ -510,6 +513,8 @@ class MainWindow(QMainWindow):
             self._on_recovery_error(str(exc))
 
     def _on_recovered_runs(self, recovered: list[dict[str, Any]]) -> None:
+        if self._closed:
+            return
         self._last_recovered = list(recovered or [])
         self._recovery_retry = {}
         reattached: list[str] = []
@@ -560,7 +565,7 @@ class MainWindow(QMainWindow):
         self.run_status_label.setText(f"Startup recovery check failed (non-blocking): {message}")
 
     def _maybe_show_whats_new(self) -> None:
-        if not self._auto_start:
+        if self._closed or not self._auto_start:
             return
         try:
             current = str(self.service.current_version())
@@ -600,13 +605,16 @@ class MainWindow(QMainWindow):
 
     def _startup_checks(self) -> None:
         """Run quick live checks for both workspaces to fill runtime/provider/Bridge status."""
-        if self._checks_running:
+        if self._closed or self._checks_running:
             return
         self._checks_running = True
         self.inspector_foot.setText("Checking…")
         QTimer.singleShot(140, self._startup_checks_worker)
 
     def _startup_checks_worker(self) -> None:
+        if self._closed:
+            return
+
         def task() -> dict[str, list[ServiceCheck]]:
             out: dict[str, list[ServiceCheck]] = {}
             for ws in WORKSPACES:
@@ -1501,6 +1509,7 @@ class MainWindow(QMainWindow):
                     self.service.close(keep_workspaces=set(active))
                 except Exception:  # noqa: BLE001
                     pass
+                self._closed = True
                 event.accept()
                 return
             if decision == "stop_and_quit":
@@ -1509,6 +1518,7 @@ class MainWindow(QMainWindow):
                     self.service.close()
                 except Exception:  # noqa: BLE001
                     pass
+                self._closed = True
                 event.accept()
                 return
             event.ignore()
@@ -1517,4 +1527,5 @@ class MainWindow(QMainWindow):
             self.service.close()
         except Exception:  # noqa: BLE001
             pass
+        self._closed = True
         event.accept()

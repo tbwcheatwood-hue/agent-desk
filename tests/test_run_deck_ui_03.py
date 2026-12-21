@@ -23,6 +23,7 @@ from agent_desk.contracts import (  # noqa: E402
     ApprovalRequest,
     ReadGrant,
     RunEvent,
+    WorkspaceScope,
 )
 from agent_desk.ui.dialogs import ApprovalDialog, PermissionsDialog, SetupDialog  # noqa: E402
 from agent_desk.ui.main_window import MainWindow  # noqa: E402
@@ -669,14 +670,13 @@ def test_main_window_route_inspector_and_setup_local_only_and_sandbox(desk, monk
     assert desk.settings.local_only(CODING) is (not initial)
     assert "Route Inspector…" in setup.route_inspector_buttons[CODING].text()
 
-    fake_scope = SimpleNamespace(
-        project_root=None,
-        project_name=None,
+    fake_scope = WorkspaceScope(
+        workspace=CODING,
+        label="Coding",
+        scope_label="Coding · Ask",
+        profile_home=str(desk.paths.profile_home(CODING)),
+        port=8651,
         mode="ask",
-        toolchains=[],
-        checks=[],
-        enabled_checks=[],
-        writes_enabled=False,
         sandbox_available=False,
         sandbox_detail="bwrap missing",
     )
