@@ -1,4 +1,4 @@
-"""Schedules dialog."""
+"""Schedules and durable Personal Inbox dialog."""
 
 from __future__ import annotations
 
@@ -16,13 +16,43 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from ...contracts import PERSONAL, ScheduleReceipt
 from ...service import Service
-from ..widgets import FunctionWorker, SectionLabel
+from ...services.schedules import COVERAGE_LIMIT_NOTE
+from ..widgets import Badge, FunctionWorker, SectionLabel
 from .common import _header, _mono_edit, _spawn
+
+_OUTCOME_LABELS: dict[str, tuple[str, str]] = {
+    "completed": ("✓ COMPLETED", "completed"),
+    "failed": ("✕ FAILED", "failed"),
+    "missed": ("! MISSED", "pending"),
+    "running": ("▶ RUNNING", "running"),
+    "unknown": ("? UNKNOWN", "unknown"),
+}
+
+_DELIVERY_LABELS: dict[str, tuple[str, str]] = {
+    "delivered": ("✓ DELIVERED", "completed"),
+    "delivery_failed": ("✕ DELIVERY FAILED", "failed"),
+    "delivery_unverified": ("! DELIVERY UNVERIFIED", "pending"),
+    "pending": ("… PENDING", "pending"),
+    "not_delivered": ("— NOT DELIVERED", "unavailable"),
+    "not_applicable": ("— NOT APPLICABLE", "unavailable"),
+}
+
+
+def _outcome_display(outcome: str) -> tuple[str, str]:
+    key = (outcome or "unknown").strip().lower()
+    return _OUTCOME_LABELS.get(key, ("? UNKNOWN", "unknown"))
+
+
+def _delivery_display(status: str) -> tuple[str, str]:
+    key = (status or "not_applicable").strip().lower()
+    return _DELIVERY_LABELS.get(key, (f"? {key.upper().replace('_', ' ')}", "unknown"))
 
 
 class SchedulesDialog(QDialog):
@@ -33,14 +63,98 @@ class SchedulesDialog(QDialog):
         self.on_changed = on_changed or (lambda: None)
         self._workers: set[FunctionWorker] = set()
         self._jobs: list[dict[str, Any]] = []
+        self._receipts: list[ScheduleReceipt] = []
         self.setWindowTitle(f"Schedules · {workspace.title()} · Agent Desk")
-        self.setMinimumSize(920, 650)
+        self.setMinimumSize(940, 680)
         root = _header(
             self,
             f"Schedules — {workspace.title()}",
             "Schedules are real Hermes cron jobs stored in this workspace's Hermes profile and run by its gateway. "
             "Delivery is local: results stay in the Hermes job history, never sent to an external messaging service.",
         )
+
+        self.tabs = QTabWidget()
+        self.inbox_tab = self._build_inbox_tab()
+        self.schedules_tab = self._build_schedules_tab()
+        self.tabs.addTab(self.inbox_tab, "Inbox")
+        self.tabs.addTab(self.schedules_tab, "Schedules")
+        self.tabs.setCurrentIndex(0 if workspace == PERSONAL else 1)
+        root.addWidget(self.tabs, 1)
+
+        self.refresh_inbox()
+        self.refresh()
+
+    def _build_inbox_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(10)
+
+        banner = QFrame()
+        banner.setObjectName("inspectorCard")
+        bl = QVBoxLayout(banner)
+        bl.setContentsMargins(12, 8, 12, 8)
+        self.coverage_banner = QLabel(f"Coverage: {COVERAGE_LIMIT_NOTE}")
+        self.coverage_banner.setObjectName("muted")
+        self.coverage_banner.setWordWrap(True)
+        bl.addWidget(self.coverage_banner)
+        layout.addWidget(banner)
+
+        toolbar = QHBoxLayout()
+        self.refresh_inbox_btn = QPushButton("Refresh inbox")
+        self.refresh_inbox_btn.setAccessibleName("Refresh durable schedule inbox")
+        self.refresh_inbox_btn.clicked.connect(self.refresh_inbox)
+        toolbar.addWidget(self.refresh_inbox_btn)
+        toolbar.addStretch(1)
+        self.inbox_count_label = QLabel("")
+        self.inbox_count_label.setObjectName("faint")
+        toolbar.addWidget(self.inbox_count_label)
+        layout.addLayout(toolbar)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 8, 0)
+        ll.setSpacing(6)
+        ll.addWidget(SectionLabel("DURABLE SCHEDULE RECEIPTS"))
+        self.inbox_list = QListWidget()
+        self.inbox_list.currentRowChanged.connect(self._select_inbox_row)
+        ll.addWidget(self.inbox_list, 1)
+        split.addWidget(left)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(10, 0, 0, 0)
+        rl.setSpacing(8)
+        rl.addWidget(SectionLabel("RECEIPT DETAILS"))
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(8)
+        self.outcome_badge = Badge("—", "not checked")
+        self.delivery_badge = Badge("—", "not checked")
+        badge_row.addWidget(self.outcome_badge)
+        badge_row.addWidget(self.delivery_badge)
+        badge_row.addStretch(1)
+        rl.addLayout(badge_row)
+        self.inbox_detail = _mono_edit("Select a receipt to inspect its outcome, delivery state, and firing ID.", object_name="codeMuted")
+        self.inbox_detail.setMinimumHeight(240)
+        rl.addWidget(self.inbox_detail, 1)
+        split.addWidget(right)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+
+        self.inbox_status = QLabel("")
+        self.inbox_status.setObjectName("faint")
+        self.inbox_status.setWordWrap(True)
+        layout.addWidget(self.inbox_status)
+        return tab
+
+    def _build_schedules_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(10)
+
         add = QFrame()
         add.setObjectName("inspectorCard")
         al = QVBoxLayout(add)
@@ -70,7 +184,8 @@ class SchedulesDialog(QDialog):
         hint.setObjectName("faint")
         hint.setWordWrap(True)
         al.addWidget(hint)
-        root.addWidget(add)
+        layout.addWidget(add)
+
         split = QSplitter(Qt.Orientation.Horizontal)
         left = QWidget()
         ll = QVBoxLayout(left)
@@ -97,6 +212,7 @@ class SchedulesDialog(QDialog):
         tools.addWidget(refresh)
         ll.addLayout(tools)
         split.addWidget(left)
+
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(10, 0, 0, 0)
@@ -118,12 +234,94 @@ class SchedulesDialog(QDialog):
         split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 2)
-        root.addWidget(split, 1)
+        layout.addWidget(split, 1)
+
         self.status_label = QLabel("")
         self.status_label.setObjectName("faint")
         self.status_label.setWordWrap(True)
-        root.addWidget(self.status_label)
-        self.refresh()
+        layout.addWidget(self.status_label)
+        return tab
+
+    def _selected_receipt(self) -> ScheduleReceipt | None:
+        row = self.inbox_list.currentRow()
+        if 0 <= row < len(self._receipts):
+            return self._receipts[row]
+        return None
+
+    def refresh_inbox(self) -> None:
+        self.inbox_status.setText("Syncing durable schedule inbox from Hermes…")
+        self.refresh_inbox_btn.setEnabled(False)
+
+        def load() -> tuple[list[ScheduleReceipt], str]:
+            try:
+                return self.service.sync_schedule_inbox(self.workspace), ""
+            except Exception as exc:  # noqa: BLE001 - fall back to cached receipts offline
+                return self.service.list_schedule_receipts(self.workspace), str(exc)
+
+        def ok(result: tuple[list[ScheduleReceipt], str]) -> None:
+            receipts, sync_error = result
+            self._receipts = receipts
+            self.refresh_inbox_btn.setEnabled(True)
+            self.inbox_list.blockSignals(True)
+            self.inbox_list.clear()
+            for receipt in receipts:
+                outcome_text, _ = _outcome_display(receipt.run_outcome)
+                delivery_text, _ = _delivery_display(receipt.delivery_status)
+                when = receipt.actual_run_at or receipt.scheduled_at or "time not reported"
+                line = f"{receipt.job_name or receipt.job_id}\n{outcome_text}  ·  {delivery_text}\n{when}"
+                item = QListWidgetItem(line)
+                item.setToolTip(receipt.coverage_note or "")
+                self.inbox_list.addItem(item)
+            self.inbox_list.blockSignals(False)
+            self.inbox_count_label.setText(f"{len(receipts)} receipt(s)")
+            if sync_error:
+                self.inbox_status.setText(f"Hermes offline — showing {len(receipts)} cached durable receipt(s). Sync error: {sync_error}")
+            else:
+                self.inbox_status.setText(f"{len(receipts)} durable receipt(s) in the {self.workspace.title()} inbox.")
+            if receipts:
+                self.inbox_list.setCurrentRow(0)
+            else:
+                self.outcome_badge.set_state("not checked", "—")
+                self.delivery_badge.set_state("not checked", "—")
+                self.inbox_detail.setPlainText(
+                    "No durable schedule receipts recorded yet. Once Hermes reports a firing, it is stored here locally."
+                )
+
+        def err(message: str) -> None:
+            self.refresh_inbox_btn.setEnabled(True)
+            self.inbox_status.setText(f"Could not load durable schedule inbox: {message}")
+
+        _spawn(self, load, ok, err)
+
+    def _select_inbox_row(self, row: int) -> None:
+        if row < 0 or row >= len(self._receipts):
+            return
+        receipt = self._receipts[row]
+        outcome_text, outcome_state = _outcome_display(receipt.run_outcome)
+        delivery_text, delivery_state = _delivery_display(receipt.delivery_status)
+        self.outcome_badge.set_state(outcome_state, outcome_text)
+        self.delivery_badge.set_state(delivery_state, delivery_text)
+        id_kind = "authoritative Hermes ID" if receipt.firing_id_authoritative else "observed local key"
+        lines = [
+            f"job_name: {receipt.job_name or receipt.job_id}",
+            f"job_id: {receipt.job_id}",
+            f"run_outcome: {outcome_text} ({receipt.run_outcome})",
+            f"delivery_status: {delivery_text} ({receipt.delivery_status})",
+            f"scheduled_at: {receipt.scheduled_at or '(not reported)'}",
+            f"actual_run_at: {receipt.actual_run_at or '(not reported)'}",
+            f"firing_id: {receipt.firing_id} ({id_kind})",
+        ]
+        if receipt.session_id:
+            lines.append(f"session_id: {receipt.session_id}")
+        if receipt.result_summary:
+            lines.append(f"result_summary: {receipt.result_summary}")
+        if receipt.error:
+            lines.append(f"error: {receipt.error}")
+        if receipt.delivery_error:
+            lines.append(f"delivery_error: {receipt.delivery_error}")
+        if receipt.coverage_note:
+            lines.append(f"coverage_note: {receipt.coverage_note}")
+        self.inbox_detail.setPlainText("\n".join(lines))
 
     def _selected(self) -> dict[str, Any] | None:
         row = self.list.currentRow()
