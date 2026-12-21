@@ -35,8 +35,14 @@ esac
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$ROOT_DIR/pyproject.toml" | head -n 1)"
 ARCH="${ARCH:-x86_64}"
-PYTHON_SERIES="${AGENT_DESK_PYTHON_SERIES:-3.12}"
+PYTHON_SERIES="${AGENT_DESK_PYTHON_SERIES:-${AGENT_DESK_PYTHON_VERSION:-3.12.16}}"
+if [[ "$PYTHON_SERIES" =~ ^([0-9]+\.[0-9]+) ]]; then
+  PYTHON_ABI="${BASH_REMATCH[1]}"
+else
+  PYTHON_ABI="$PYTHON_SERIES"
+fi
 UV="${AGENT_DESK_UV:-uv}"
+REQ_FILE="$ROOT_DIR/packaging/requirements-appimage.txt"
 OUT_DIR="$ROOT_DIR/dist"
 APPDIR="$OUT_DIR/AgentDesk.AppDir"
 OUT="$OUT_DIR/agent-desk-${VERSION}-${ARCH}.AppImage"
@@ -47,8 +53,8 @@ if [[ -z "$VERSION" ]]; then
   echo "build-appimage: could not read version from pyproject.toml" >&2
   exit 1
 fi
-if [[ ! -f "$ROOT_DIR/packaging/AppRun" || ! -f "$ROOT_DIR/packaging/agent-desk.desktop.in" || ! -f "$ROOT_DIR/assets/agent-desk.svg" || ! -f "$ROOT_DIR/assets/agent-desk.png" ]]; then
-  echo "build-appimage: packaging/AppRun, packaging/agent-desk.desktop.in, and assets/agent-desk.svg/.png are required" >&2
+if [[ ! -f "$ROOT_DIR/packaging/AppRun" || ! -f "$ROOT_DIR/packaging/agent-desk.desktop.in" || ! -f "$ROOT_DIR/assets/agent-desk.svg" || ! -f "$ROOT_DIR/assets/agent-desk.png" || ! -f "$REQ_FILE" ]]; then
+  echo "build-appimage: packaging/AppRun, packaging/agent-desk.desktop.in, packaging/requirements-appimage.txt, and assets/agent-desk.svg/.png are required" >&2
   exit 1
 fi
 
@@ -73,9 +79,9 @@ export UV_LINK_MODE="copy"
 
 if [[ -n "${AGENT_DESK_STANDALONE_PYTHON:-}" ]]; then
   PY_ROOT="$(cd "$AGENT_DESK_STANDALONE_PYTHON" && pwd)"
-  PY_BIN="$(find "$PY_ROOT/bin" -maxdepth 1 \( -type f -o -type l \) -name "python${PYTHON_SERIES}*" ! -name '*-config' 2>/dev/null | sort | head -n 1)"
+  PY_BIN="$(find "$PY_ROOT/bin" -maxdepth 1 \( -type f -o -type l \) -name "python${PYTHON_ABI}*" ! -name '*-config' 2>/dev/null | sort | head -n 1)"
   if [[ -z "$PY_BIN" || ! -x "$PY_BIN" ]]; then
-    echo "build-appimage: AGENT_DESK_STANDALONE_PYTHON does not contain an executable bin/python${PYTHON_SERIES}" >&2
+    echo "build-appimage: AGENT_DESK_STANDALONE_PYTHON does not contain an executable bin/python${PYTHON_ABI}" >&2
     exit 1
   fi
 else
@@ -106,11 +112,11 @@ cp -a "$PY_ROOT" "$APPDIR/usr/python"
 SITE="$APPDIR/usr/lib/python-packages"
 BUNDLED_PY="$(find "$APPDIR/usr/python/bin" -maxdepth 1 \( -type f -o -type l \) -name 'python3.*' ! -name '*-config' 2>/dev/null | sort | head -n 1)"
 
-echo "Installing Agent Desk and dependencies into the AppDir..."
-# PySide6-Essentials provides QtCore/QtGui/QtWidgets without pulling the
-# multi-hundred-megabyte WebEngine/Addons meta-package into the AppImage.
+echo "Installing Agent Desk and pinned dependencies from $REQ_FILE into the AppDir..."
+# Install pinned dependencies from packaging/requirements-appimage.txt instead of
+# unpinned >= ranges so AppImage builds stay repeatable across runs.
 "$UV" pip install --python "$BUNDLED_PY" --target "$SITE" --no-deps "$ROOT_DIR" >&2
-"$UV" pip install --python "$BUNDLED_PY" --target "$SITE" "PySide6-Essentials>=6.8" "httpx>=0.27" "PyYAML>=6.0" >&2
+"$UV" pip install --python "$BUNDLED_PY" --target "$SITE" -r "$REQ_FILE" >&2
 # Remove bytecode caches so the AppDir stays read-only friendly and smaller.
 find "$SITE" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 

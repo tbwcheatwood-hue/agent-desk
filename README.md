@@ -16,15 +16,15 @@ Repository: <https://github.com/tbwcheatwood-hue/agent-desk>
 - **One approved project per Coding workspace.** The Bridge workspace is the approved project folder itself. Git commit, push, and deploy are not available tools.
 - **Honest labels.** A provider is `LIVE` only after a real request succeeds. A check result is `VERIFIED` only after the Bridge's `build_run` returns success with exit code 0. Missing runtime data is shown as "not reported", not guessed.
 
-## What's new in 0.2.0
+## What's new in 0.3.0
 
-- Startup run recovery for crashes, closes, and lost connections; stale approvals are denied locally and the last message returns to the composer.
-- Conversation search, rename, archive/unarchive, delete, Markdown export, and cleanup of old events/artifacts.
-- Top-bar provider test and model refresh, plus a diagnostics export with secret redaction.
-- Revocable session/tool approval grants and an approval history/export dialog.
-- File-by-file diffs with line numbers, visible undo results, and an **Ask Hermes to re-run check** action limited to approved Build checks.
-- Keyboard shortcuts, accessible control names, visible focus styling, release notes, and an optional update check.
-- Self-contained AppImage packaging, tested `.deb`/AppImage CI builds, and a tag-triggered release workflow.
+- **Recoverable runs and intent ledger:** persisted `Idempotency-Key` replay for lost submit responses, SSE `Last-Event-ID`/`last_seq` replay with `replay.truncated` reconciliation, restart preservation of live approvals, stale `execution_generation` rejection, and detached supervisor handoff when advertised by Hermes.
+- **Disposable Git worktrees & task-scoped read grants:** Coding edits on Git repositories are isolated in disposable worktrees away from the primary checkout (not a security boundary). Read-only tools support revocable, time-limited task grants; writes and checks allow only `once` or `deny`.
+- **Exact-patch approvals & 4-stage audit:** base-file SHA-256 checks reject stale patches with a refreshed diff when files change mid-run. Approvals track Requested, Decision, Runtime Ack, and Execution separately.
+- **Run Deck & multi-workspace UI:** 4-stage cockpit (`Goal → Evidence → Changes → Checks`, `Alt+1`–`Alt+4`), background workspace switching with zero cross-profile leaks, walk-away close prompt, non-color status prefixes, and deferred large diff/log loading.
+- **Durable Personal inbox & verified remote delete:** deduplicated `ScheduleReceipt` rows with explicit authoritative vs observed IDs and coverage notes, local hide markers preventing re-import while preserving exports, and HTTP 404-verified remote deletion.
+- **Route Inspector & strict Local-only policy:** separate reachability, model-list, and completion checks, mismatch and `Not reported` honesty, strict Local-only blocking of cloud/unverified routes with no silent fallback, and secret redaction.
+- **Repeatable Linux packaging:** pinned Python 3.12.16 + `packaging/requirements-appimage.txt` for the bundled AppImage (primary on Ubuntu 24.04). `.deb` targets distributions shipping `python3-pyside6.qtwidgets` (configured in CI on `debian:trixie`).
 
 Full list: [CHANGELOG.md](CHANGELOG.md).
 
@@ -32,14 +32,15 @@ Full list: [CHANGELOG.md](CHANGELOG.md).
 
 | Area | What you get |
 | --- | --- |
-| **Conversations** | Real Hermes runs with streamed output, a composer with Enter-to-send, a real **Stop run** button, search, rename, archive, delete, and Markdown export. |
-| **Run Timeline** | Runtime events as they arrived: approvals, tool calls, changes, checks, failures, cancellation, recovery, and undo results. |
-| **Changes** | Preview diffs file by file with line numbers, applied patches, patch IDs, clear proposed/applied/undone states, and Build-mode Bridge undo. |
+| **Conversations** | Real Hermes runs with streamed output, recoverable intents and SSE replay, a real **Stop run** button, search, rename, archive, local hide (preserving exports), verified remote delete when supported, and Markdown export. |
+| **Run Deck** | 4-stage cockpit (`Goal → Evidence → Changes → Checks`, `Alt+1`–`Alt+4`) with worktree status, revocable read grants, deferred large diff/log payloads, patch export, stale-diff refresh, and honest `OUT OF DATE` / `FIXTURE` / `VERIFIED` labels. |
+| **Run Timeline** | Runtime events as they arrived: approvals, tool calls, changes, checks, failures, cancellation, recovery, reconnection, and undo results, with incremental updates and never displaying private model reasoning. |
+| **Changes** | Preview diffs file by file with line numbers, applied patches in disposable Git worktrees, patch IDs, proposed/applied/stale/undone states, and Build-mode Bridge undo. |
 | **Artifacts** | Diffs, check results with exit codes, build outputs, final answers, verified state, copy/export, open-file actions, and a safe re-run request for approved checks. |
-| **Approval dialog** | Exact tool and arguments with `Approve once`, `Allow for this session`, `Always allow this tool`, and `Deny`. Closing the dialog sends Deny. Session/tool grants are stored locally and can be revoked in **Approvals & permissions**. |
-| **Run Inspector** | Scope, profile home, approved project, named checks, write access, enabled tool count, latest run details, pending approvals, and live service badges. |
-| **Personal tools** | Approval-only Memory, versioned Skills with real example checks, Hermes cron Schedules, and a reviewable Context handoff. |
-| **Providers** | Temu Borg gateway, LM Studio, Ollama, and OpenAI API (own key and billing), selected per workspace with no silent fallback. Test the selected provider or refresh its models from the top bar. |
+| **Approval dialog** | Exact tool, arguments, base-hash freshness, and 4-stage lifecycle (Requested → Decision → Runtime Ack → Execution). Writes and checks allow only `Approve once` or `Deny`; read-only tools also offer a task-scoped 30-minute read grant. |
+| **Run Inspector** | Scope, profile home, approved project/worktree, named checks, write access, enabled tool count, latest run details, pending approvals, and live service badges. |
+| **Personal tools** | Approval-only Memory, versioned Skills with real example checks, durable **Inbox & Schedules** (`ScheduleReceipt` deduplication with coverage notes), and a reviewable Context handoff. |
+| **Route Inspector & Providers** | Temu Borg gateway, LM Studio, Ollama, and OpenAI API (own key and billing), selected per workspace with no silent fallback, strict per-workspace **Local-only** enforcement, separate reachability/model/completion checks, and honest `Not reported` worker/model telemetry. |
 | **Diagnostics and updates** | Export a redacted diagnostics report, copy an environment summary, read release notes after an update, and optionally check for a newer GitHub release. Nothing auto-installs. |
 
 ## Keyboard shortcuts
@@ -51,6 +52,7 @@ Full list: [CHANGELOG.md](CHANGELOG.md).
 | `Ctrl+N` | New conversation |
 | `Ctrl+F` | Focus conversation search |
 | `Ctrl+1` … `Ctrl+4` | Conversation, Run Timeline, Changes, Artifacts |
+| `Alt+1` … `Alt+4` | Run Deck stages: Goal, Evidence, Changes, Checks |
 | `Ctrl+,` | Setup and live checks |
 | `F1` | Keyboard shortcuts |
 
@@ -93,15 +95,21 @@ Useful commands:
 
 ### Linux packages
 
-Tagged releases publish a Debian package, a self-contained AppImage, and `SHA256SUMS` on GitHub Releases. Build them locally with:
+The **bundled AppImage** is the primary Linux package and the supported package on **Ubuntu 24.04** (and other modern glibc Linux desktops). It bundles a pinned standalone Python 3.12 runtime and dependencies from `packaging/requirements-appimage.txt`; it does not use your local `.venv` or system Python.
+
+The **Debian package (`.deb`)** targets only distributions that ship `python3-pyside6.qtwidgets` and pass install + launch (configured in CI on **`debian:trixie`**). Ubuntu 24.04 does **not** ship `python3-pyside6.qtwidgets` and should use the AppImage.
+
+Tagged releases are configured to publish both artifacts and `SHA256SUMS` on GitHub Releases once `verify`, `package-appimage`, and `package-deb` pass. Build locally with:
 
 ```bash
-./packaging/build-deb.sh
-./packaging/build-appimage.sh    # needs uv and appimagetool; use --stage-only to skip appimagetool
-./scripts/smoke_package.sh dist
+./packaging/build-appimage.sh    # primary (needs uv and appimagetool; use --stage-only to skip appimagetool)
+./scripts/smoke_package.sh --appimage-only dist
+
+./packaging/build-deb.sh         # only on distros shipping python3-pyside6.qtwidgets (e.g. debian:trixie)
+./scripts/smoke_package.sh --deb-only dist
 ```
 
-The AppImage bundles a standalone Python runtime and dependencies; it does not use your local `.venv` or system Python. See [docs/development.md](docs/development.md#linux-packaging).
+See [docs/development.md](docs/development.md#linux-packaging).
 
 ## First use
 
@@ -125,9 +133,9 @@ The AppImage bundles a standalone Python runtime and dependencies; it does not u
 
 ## Verification and limits
 
-Live tests on 2026-12-20 used Hermes v1.0.7, live Borg `qwen/qwen4-35b-a3b`, and Tim's MCP Bridge in an isolated test home. They covered Personal runs, a Coding Build run clicked through all real approval dialogs, Stop while an approval was pending, memory, skills, handoff, schedules, and live setup checks. Bridge preview/apply/undo also passed live in a disposable temp project, including undo from a fresh Bridge process.
+The 0.2.0 baseline was live tested on 2026-12-20 with Hermes v1.0.7, live Borg `qwen/qwen4-35b-a3b`, and Tim's MCP Bridge in an isolated test home (Personal run, Coding Build clicked through all real approval dialogs, Stop while an approval was pending, memory, skills, handoff, schedules, live setup checks, and Bridge preview/apply/undo via script).
 
-Still not live tested: provider completions on OpenAI, LM Studio, and Ollama; clicking through every non-Setup tool dialog end to end on a physical display; and real crash recovery against an interrupted Hermes run. See [docs/verification.md](docs/verification.md) and the full matrix in [docs/development.md](docs/development.md#verification-matrix).
+In 0.3.0, all six release gates are covered by automated loopback HTTP/SSE fixture, disposable Git repo, and offscreen Qt tests in [tests/test_release_gates_03.py](tests/test_release_gates_03.py), alongside unit/UI suites for run lifecycle, worktrees/approvals, Personal inbox, Route Inspector, and Run Deck. Still not live tested in 0.3.0: live Hermes Runs API crash/idempotency recovery against a real updated Hermes server, live provider completions on OpenAI/LM Studio/Ollama, physical-display UI review, and observed GitHub Actions execution of the split `package-appimage` / `package-deb` jobs. See [docs/verification.md](docs/verification.md) and [docs/development.md](docs/development.md#verification-matrix).
 
 ## License
 

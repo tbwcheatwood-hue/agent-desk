@@ -2,6 +2,13 @@
 # Build a small Debian package for Agent Desk using the system Python runtime.
 # The package installs source under /opt/agent-desk and depends on distro Python
 # packages for PySide6, httpx, and PyYAML. Run from anywhere; output goes to dist/.
+#
+# Support matrix:
+#   Debian package support is verified ONLY on distributions that ship
+#   python3-pyside6.qtwidgets and pass install + launch (verified in CI on
+#   debian:trixie). Ubuntu 24.04 does NOT ship python3-pyside6.qtwidgets;
+#   Ubuntu 24.04 users should use the bundled AppImage built by
+#   packaging/build-appimage.sh instead.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -94,3 +101,4 @@ EOF
 
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
 echo "Built: $OUT"
+echo "Note: .deb support is verified only on distributions shipping python3-pyside6.qtwidgets (e.g. debian:trixie), not Ubuntu 24.04. Ubuntu 24.04 uses the bundled AppImage."
