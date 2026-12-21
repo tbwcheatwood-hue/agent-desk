@@ -4,14 +4,18 @@ from agent_desk.contracts import CODING, ApprovalRequest
 
 
 class FakeClient:
-    def __init__(self, state=None, error=None):
+    def __init__(self, state=None, error=None, messages=None):
         self.state = state
         self.error = error
+        self.messages = messages or []
 
     def get_run(self, run_id):
         if self.error is not None:
             raise self.error
         return self.state
+
+    def session_messages(self, session_id):
+        return self.messages
 
 
 def test_recover_unknown_run_denies_approvals_and_returns_retry_text(desk, monkeypatch):
@@ -27,17 +31,18 @@ def test_recover_unknown_run_denies_approvals_and_returns_retry_text(desk, monke
     assert len(recovered) == 1
     entry = recovered[0]
     assert entry["id"] == "run-live" and entry["session_id"] == conv.session_id and entry["workspace"] == CODING
-    assert entry["status"] == "unknown" and entry["previous_status"] == "running"
+    assert entry["status"] == "outcome_unknown" and entry["previous_status"] == "running"
+    assert entry["reattachable"] is False
     assert entry["retry_text"] == "Fix the bug"
     assert "stopped before Hermes reported a final status" in entry["error"]
 
     run = desk.store.get_run("run-live")
-    assert run["status"] == "unknown" and run["outcome_known"] == 0 and run["ended_at"] is not None
+    assert run["status"] == "outcome_unknown" and run["outcome_known"] == 0 and run["ended_at"] is not None
     approval = desk.store.get_approval("a1")
     assert approval.status == "denied" and approval.decision == "deny" and approval.decided_at is not None
     assert "restart" in approval.error
     events = desk.store.list_events("run-live")
-    assert events[-1]["kind"] == "runtime_event" and events[-1]["data"]["recovered"] is True
+    assert events[-1]["kind"] == "outcome_unknown" and events[-1]["data"]["recovered"] is True
     assert events[-1]["data"]["denied_approvals"] == 1
     assistant = [m for m in desk.messages(conv.session_id) if m["role"] == "assistant"]
     assert len(assistant) == 1 and assistant[0]["meta"]["recovered"] is True
@@ -54,7 +59,7 @@ def test_recover_maps_terminal_remote_status_and_keeps_output(desk, monkeypatch)
     )
 
     recovered = desk.recover_interrupted_runs()
-    assert recovered[0]["status"] == "completed"
+    assert recovered[0]["status"] == "completed" and recovered[0]["reattachable"] is False
     run = desk.store.get_run("run-done")
     assert run["status"] == "completed" and run["outcome_known"] == 1 and run["output"] == "Finished text"
     assert run["served_model"] == "qwen" and run["worker"] == "w1"
@@ -63,19 +68,20 @@ def test_recover_maps_terminal_remote_status_and_keeps_output(desk, monkeypatch)
     assert desk.recover_interrupted_runs() == []
 
 
-def test_recover_failed_remote_status_and_unknown_remote_status(desk, monkeypatch):
+def test_recover_failed_remote_status_and_reattachable_running_run(desk, monkeypatch):
     conv = desk.new_conversation(CODING, "Failed remote")
     desk.store.create_run("run-fail", conv.session_id, CODING, "running", "qwen", "borg", "ask")
     desk.client = lambda ws: FakeClient(state={"status": "failed", "error": "model crashed"})  # type: ignore[method-assign]
     entry = desk.recover_interrupted_runs()[0]
-    assert entry["status"] == "failed" and "model crashed" in entry["error"]
+    assert entry["status"] == "failed" and entry["reattachable"] is False and "model crashed" in entry["error"]
     assert desk.store.get_run("run-fail")["error"] == "model crashed"
 
     conv2 = desk.new_conversation(CODING, "Still running remote")
     desk.store.create_run("run-still", conv2.session_id, CODING, "running", "qwen", "borg", "ask")
     desk.client = lambda ws: FakeClient(state={"status": "running"})  # type: ignore[method-assign]
     entry2 = desk.recover_interrupted_runs()[0]
-    assert entry2["status"] == "unknown" and "reports 'running'" in entry2["error"]
+    assert entry2["status"] == "reconnecting" and entry2["reattachable"] is True
+    assert entry2["remote_run_id"] == "run-still"
 
 
 def test_recover_local_run_and_existing_assistant_message_not_duplicated(desk, monkeypatch):
@@ -90,6 +96,6 @@ def test_recover_local_run_and_existing_assistant_message_not_duplicated(desk, m
 
     desk.client = fail_client  # type: ignore[method-assign]
     entry = desk.recover_interrupted_runs()[0]
-    assert entry["status"] == "unknown" and called == []
+    assert entry["status"] == "outcome_unknown" and called == []
     assistant = [m for m in desk.messages(conv.session_id) if m["role"] == "assistant"]
     assert [m["content"] for m in assistant] == ["existing"]
