@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..contracts import CODING, PERSONAL, WORKSPACES, ApprovalRequest, RunEvent, ServiceCheck
-from ..providers import PROVIDER_LABELS
+from ..hermes import redact_text
+from ..providers import NO_LMSTUDIO_MODEL_LABEL, PROVIDER_LABELS
 from ..service import Service
 from ..worktrees import worktree_snapshot
 from .controllers import HandoffController, ProviderController, RunController, RunWorker, export_artifact
@@ -92,6 +93,10 @@ class MainWindow(QMainWindow):
         self._checks_running = False
         self._loaded_messages_for: str | None = None
         self._other_active_workspace: str | None = None
+        self._lmstudio_sync_busy = False
+        self._lmstudio_poll_timer = QTimer(self)
+        self._lmstudio_poll_timer.setInterval(4000)
+        self._lmstudio_poll_timer.timeout.connect(self._poll_lmstudio_model)
         self.setWindowTitle("Agent Desk")
         self.setMinimumSize(1180, 740)
         self.resize(1480, 940)
@@ -101,6 +106,7 @@ class MainWindow(QMainWindow):
         self._configure_tab_order()
         QTimer.singleShot(60, self._startup)
         if auto_start and os.environ.get("AGENT_DESK_AUTOSTART", "1") != "0":
+            self._lmstudio_poll_timer.start()
             QTimer.singleShot(250, self._startup_checks)
             QTimer.singleShot(450, self._maybe_show_whats_new)
 
@@ -498,6 +504,8 @@ class MainWindow(QMainWindow):
         self._refresh_status_strip()
         self.composer.setFocus()
         self._recover_interrupted_runs()
+        if self._auto_start and self.service.settings.provider(self.workspace) == "lmstudio":
+            self._sync_lmstudio_async()
 
     def _recover_interrupted_runs(self) -> None:
         if self._recovery_started:
@@ -750,6 +758,8 @@ class MainWindow(QMainWindow):
         self._refresh_status_strip()
         if not target_slot.running and self._restore_recovery_retry():
             self.run_status_label.setText("Restored the last message from an interrupted run in this workspace; review it before sending.")
+        if self._auto_start and self.service.settings.provider(self.workspace) == "lmstudio":
+            self._sync_lmstudio_async()
 
     def _mode_clicked(self, mode: str) -> None:
         if self.running:
@@ -780,6 +790,48 @@ class MainWindow(QMainWindow):
 
     def _provider_changed(self) -> None:
         self._provider_controller.provider_changed(self.workspace)
+        if self.provider_combo.currentData() == "lmstudio":
+            self._sync_lmstudio_async(announce_unchanged=True)
+
+    def _poll_lmstudio_model(self) -> None:
+        self._sync_lmstudio_async(announce_unchanged=False)
+
+    def _sync_lmstudio_async(self, *, announce_unchanged: bool = False) -> None:
+        if self._closed or self.running or self._lmstudio_sync_busy:
+            return
+        ws = self.workspace
+        if self.service.settings.provider(ws) != "lmstudio":
+            return
+        self._lmstudio_sync_busy = True
+
+        def ok(info: Any) -> None:
+            self._lmstudio_sync_busy = False
+            if self._closed or ws != self.workspace or self.service.settings.provider(ws) != "lmstudio":
+                return
+            loaded = list((info or {}).get("models") or [])
+            selected = str((info or {}).get("selected_model") or "")
+            detail = redact_text(str((info or {}).get("detail") or "")).strip()
+            existing_items = [self.model_combo.itemText(i) for i in range(self.model_combo.count())]
+            existing_selected = self.model_combo.currentText().strip()
+            expected_items = loaded if loaded else [NO_LMSTUDIO_MODEL_LABEL]
+            expected_selected = selected or expected_items[0]
+            changed = bool((info or {}).get("changed") or existing_items != expected_items or existing_selected != expected_selected)
+            if changed or announce_unchanged:
+                self._load_provider_controls()
+                self._refresh_inspector()
+                self._refresh_run_deck()
+                if selected:
+                    msg = f"LM Studio loaded model: {selected}."
+                    if not (info or {}).get("server_reachable") and detail:
+                        msg = detail
+                    self.run_status_label.setText(msg)
+                elif detail:
+                    self.run_status_label.setText(detail)
+
+        def err(_message: str) -> None:
+            self._lmstudio_sync_busy = False
+
+        self._run_async(lambda: self.service.sync_lmstudio_model(ws), ok, err)
 
     def _model_changed(self, text: str) -> None:
         self._provider_controller.model_changed(self.workspace, text)
@@ -1510,6 +1562,7 @@ class MainWindow(QMainWindow):
                 except Exception:  # noqa: BLE001
                     pass
                 self._closed = True
+                self._lmstudio_poll_timer.stop()
                 event.accept()
                 return
             if decision == "stop_and_quit":
@@ -1519,6 +1572,7 @@ class MainWindow(QMainWindow):
                 except Exception:  # noqa: BLE001
                     pass
                 self._closed = True
+                self._lmstudio_poll_timer.stop()
                 event.accept()
                 return
             event.ignore()
@@ -1528,4 +1582,5 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             pass
         self._closed = True
+        self._lmstudio_poll_timer.stop()
         event.accept()

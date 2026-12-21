@@ -37,6 +37,7 @@ class ServiceContext:
     gateways: HermesGatewayManager
     _gateway_lock: AbstractContextManager[bool]
     _stop_flags: dict[str, bool]
+    _lmstudio_seen_loaded: dict[str, set[str]]
 
     def scope(self, workspace: str) -> WorkspaceScope:
         raise NotImplementedError
@@ -50,6 +51,9 @@ class ServiceContext:
     def check_provider(
         self, workspace: str, provider_id: str | None = None, model: str | None = None, *, completion: bool = True
     ) -> ProviderRoute:
+        raise NotImplementedError
+
+    def sync_lmstudio_model(self, workspace: str) -> dict[str, Any]:
         raise NotImplementedError
 
     def new_conversation(self, workspace: str, title: str = "New conversation") -> SessionRef:

@@ -24,8 +24,35 @@ class SetupCheckMixin(ServiceContext):
 
     def _provider_check(self, workspace: str, completion: bool) -> tuple[ProviderRoute, ServiceCheck]:
         pid = self.settings.provider(workspace)
-        route = self.check_provider(workspace, pid, self.settings.model(workspace), completion=completion)
+        lm_sync: dict[str, object] | None = None
+        if pid == "lmstudio":
+            lm_sync = self.sync_lmstudio_model(workspace)
+            sync_models = list(lm_sync.get("models") or [])  # type: ignore[call-overload]
+            source = str(lm_sync.get("source") or "")
+            server_reachable = bool(lm_sync.get("server_reachable"))
+            if source in ("http_v0", "lms_cli") and not sync_models and server_reachable:
+                cached = self.registry.route(workspace, "lmstudio")
+                assert cached is not None
+                detail = "LM Studio server is reachable, but no model is currently loaded."
+                return cached, ServiceCheck(
+                    service="provider:lmstudio",
+                    label=cached.label,
+                    ok=False,
+                    state="unavailable",
+                    detail=detail,
+                    checked_at=cached.checked_at or time.time(),
+                    latency_ms=cached.latency_ms,
+                    data=cached.to_dict(),
+                )
+        selected_model = (str(lm_sync.get("selected_model") or "") if lm_sync is not None else "") or self.settings.model(workspace)
+        route = self.check_provider(workspace, pid, selected_model, completion=completion)
         detail = redact_text(route.detail)
+        if lm_sync is not None and str(lm_sync.get("source") or "") == "lms_cli" and not bool(lm_sync.get("server_reachable")):
+            loaded_list = list(lm_sync.get("models") or [])  # type: ignore[call-overload]
+            if loaded_list:
+                prefix = f"Loaded in LM Studio: {', '.join(str(m) for m in loaded_list)}."
+                if prefix not in detail:
+                    detail = f"{prefix} {detail}".strip()
         err_text = redact_text(route.error or route.detail).lower()
         ok = route.live and (route.completion_verified if completion else True)
         if ok:

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..contracts import WORKSPACES, HermesCapabilities, ProviderRoute, ServiceCheck
 from ..hermes import HermesClient
 from ..hermes import detect_hermes_capabilities as _detect_hermes_capabilities
+from ..providers import NO_LMSTUDIO_MODEL_LABEL
 from .context import ServiceContext
 
 
@@ -42,12 +45,42 @@ class RuntimeMixin(ServiceContext):
     def refresh_provider_route(self, workspace: str, provider_id: str) -> ProviderRoute:
         return self.registry.refresh_route(workspace, provider_id)
 
+    def sync_lmstudio_model(self, workspace: str) -> dict[str, Any]:
+        """Reflect the model currently loaded in LM Studio into workspace settings."""
+        info = self.registry.lmstudio_loaded_models(workspace)
+        loaded: list[str] = list(info.get("models") or [])
+        current = self.settings.model(workspace)
+        seen_map = getattr(self, "_lmstudio_seen_loaded", None)
+        if seen_map is None:
+            seen_map = {}
+            self._lmstudio_seen_loaded = seen_map
+        prev_seen = seen_map.get(workspace)
+        if loaded:
+            newly_loaded = [m for m in loaded if prev_seen is not None and m not in prev_seen]
+            if newly_loaded:
+                chosen = newly_loaded[0]
+            elif current in loaded:
+                chosen = current
+            else:
+                chosen = loaded[0]
+            if self.settings.provider(workspace) == "lmstudio" and chosen != current:
+                self.settings.set_selection(workspace, "lmstudio", chosen)
+            seen_map[workspace] = set(loaded)
+        else:
+            chosen = ""
+            if info.get("source") in ("http_v0", "lms_cli"):
+                seen_map[workspace] = set()
+        return {**info, "selected_model": chosen, "changed": bool(chosen and chosen != current)}
+
     def select_provider(self, workspace: str, provider_id: str, model: str) -> None:
         if provider_id not in ("borg", "lmstudio", "ollama", "openai"):
             raise ValueError(f"Unknown provider: {provider_id}")
-        if not model.strip():
+        clean = model.strip()
+        if clean == NO_LMSTUDIO_MODEL_LABEL:
+            return
+        if not clean:
             raise ValueError("Choose a model.")
-        self.settings.set_selection(workspace, provider_id, model.strip())
+        self.settings.set_selection(workspace, provider_id, clean)
 
     def check_provider(
         self, workspace: str, provider_id: str | None = None, model: str | None = None, *, completion: bool = True

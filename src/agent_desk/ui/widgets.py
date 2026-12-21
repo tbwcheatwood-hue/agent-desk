@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QThread, Signal
@@ -53,29 +55,79 @@ def _scroll(widget: QWidget) -> QScrollArea:
     return area
 
 
+def find_app_icon_path() -> Path | None:
+    """Locate the Agent Desk app icon across checkout, AppImage, and system installs."""
+    repo_assets = Path(__file__).resolve().parents[3] / "assets"
+    candidates: list[Path] = [
+        repo_assets / "agent-desk.svg",
+        repo_assets / "agent-desk.png",
+    ]
+    appdir = os.environ.get("APPDIR", "").strip()
+    if appdir:
+        base = Path(appdir)
+        candidates.extend([base / "agent-desk.svg", base / "agent-desk.png"])
+    candidates.extend(
+        [
+            Path.home() / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "agent-desk.svg",
+            Path("/usr/share/icons/hicolor/scalable/apps/agent-desk.svg"),
+        ]
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
 class LogoMark(QWidget):
-    """Small geometric mark: a copper diamond with an ink chevron."""
+    """Agent Desk workstation emblem rendered from the shared SVG icon."""
 
     def __init__(self, size: int = 34, parent: QWidget | None = None):
         super().__init__(parent)
         self._size = size
+        self._icon_path = find_app_icon_path()
         self.setFixedSize(size, size)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        s = self.width()
-        rect = QRectF(1, 1, s - 2, s - 2)
-        path = QPainterPath()
-        path.addRoundedRect(rect, s * 0.27, s * 0.27)
-        grad = QLinearGradient(0, 0, s, s)
-        grad.setColorAt(0.0, QColor("#eaa072"))
-        grad.setColorAt(1.0, QColor("#b35f33"))
-        p.fillPath(path, QBrush(grad))
-        p.setPen(QPen(QColor("#1a100a"), max(2.0, s * 0.075), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        # an open desk / chevron "A" shape
-        p.drawPolyline([QPointF(s * 0.30, s * 0.70), QPointF(s * 0.50, s * 0.28), QPointF(s * 0.70, s * 0.70)])
-        p.drawLine(QPointF(s * 0.39, s * 0.55), QPointF(s * 0.61, s * 0.55))
+        s = float(self.width())
+        rendered = False
+        if self._icon_path is not None and self._icon_path.suffix.lower() == ".svg":
+            try:
+                from PySide6.QtSvg import QSvgRenderer
+
+                renderer = QSvgRenderer(str(self._icon_path))
+                if renderer.isValid():
+                    renderer.render(p, QRectF(0, 0, s, s))
+                    rendered = True
+            except Exception:  # noqa: BLE001 - fall back to QPainter emblem
+                rendered = False
+        if not rendered:
+            rect = QRectF(1, 1, s - 2, s - 2)
+            path = QPainterPath()
+            path.addRoundedRect(rect, s * 0.22, s * 0.22)
+            grad = QLinearGradient(0, 0, s, s)
+            grad.setColorAt(0.0, QColor("#192434"))
+            grad.setColorAt(1.0, QColor("#090e15"))
+            p.fillPath(path, QBrush(grad))
+            p.setPen(QPen(QColor("#c9784a"), max(1.5, s * 0.05)))
+            p.drawRoundedRect(QRectF(s * 0.16, s * 0.21, s * 0.68, s * 0.45), s * 0.08, s * 0.08)
+            p.setPen(
+                QPen(
+                    QColor("#f2ad7e"),
+                    max(1.5, s * 0.045),
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
+            p.drawPolyline([QPointF(s * 0.25, s * 0.36), QPointF(s * 0.33, s * 0.44), QPointF(s * 0.25, s * 0.52)])
+            p.setPen(QPen(QColor("#5fc2a2"), max(1.5, s * 0.045), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(s * 0.53, s * 0.36), QPointF(s * 0.74, s * 0.36))
+            p.setPen(QPen(QColor("#e8edf4"), max(1.5, s * 0.04), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(s * 0.53, s * 0.47), QPointF(s * 0.70, s * 0.47))
+            p.setPen(QPen(QColor("#c9784a"), max(2.0, s * 0.06), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(s * 0.14, s * 0.72), QPointF(s * 0.86, s * 0.72))
         p.end()
 
 

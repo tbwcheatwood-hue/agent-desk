@@ -272,9 +272,16 @@ class RouteInspectorDialog(QDialog):
             self.status_label.setText(f"{pid} check failed: {redact_text(message)}")
             self.refresh()
 
+        def task() -> Any:
+            target_model = model
+            if pid == "lmstudio" and pid == self.service.settings.provider(self.workspace):
+                sync = self.service.sync_lmstudio_model(self.workspace)
+                target_model = str(sync.get("selected_model") or "") or target_model
+            return self.service.check_provider(self.workspace, pid, target_model, completion=completion)
+
         _spawn(
             self,
-            lambda: self.service.check_provider(self.workspace, pid, model, completion=completion),
+            task,
             ok,
             err,
         )

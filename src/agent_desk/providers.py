@@ -7,7 +7,10 @@ own billing. There is no silent fallback from one provider to another.
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
 import time
 import tomllib
 from pathlib import Path
@@ -16,11 +19,12 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .contracts import NOT_REPORTED, ProviderRoute, ServiceCheck
+from .contracts import NOT_REPORTED, PERSONAL, ProviderRoute, ServiceCheck
 from .hermes import redact_text
 from .paths import AppPaths, Settings, read_env_file, update_env_file
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+NO_LMSTUDIO_MODEL_LABEL = "No model loaded in LM Studio"
 PROVIDER_ORDER = ("borg", "lmstudio", "ollama", "openai")
 PROVIDER_LABELS = {
     "borg": "Temu Borg gateway",
@@ -37,6 +41,77 @@ class LocalOnlyPolicyError(RuntimeError):
 def _embedding_model(model_id: str) -> bool:
     low = model_id.lower()
     return any(word in low for word in ("embed", "bge-", "rerank"))
+
+
+def find_lms_bin() -> str | None:
+    """Locate the LM Studio CLI binary (`lms`), honoring AGENT_DESK_LMS_BIN override."""
+    if "AGENT_DESK_LMS_BIN" in os.environ:
+        raw = os.environ["AGENT_DESK_LMS_BIN"].strip()
+        if raw and Path(raw).is_file() and os.access(raw, os.X_OK):
+            return raw
+        return None
+    found = shutil.which("lms")
+    if found:
+        return found
+    fallback = Path.home() / ".lmstudio" / "bin" / "lms"
+    if fallback.is_file() and os.access(fallback, os.X_OK):
+        return str(fallback)
+    return None
+
+
+def _parse_lms_ps_payload(raw: Any) -> list[str]:
+    """Extract non-embedding loaded model identifiers from `lms ps --json`, newest first."""
+    if isinstance(raw, dict):
+        items = raw.get("data") if isinstance(raw.get("data"), list) else raw.get("models")
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        return []
+    if not isinstance(items, list):
+        return []
+    scored: list[tuple[float, int, str]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        mtype = str(item.get("type") or "").strip().lower()
+        if mtype in ("embeddings", "embedding"):
+            continue
+        mid = str(item.get("identifier") or item.get("modelKey") or item.get("id") or "").strip()
+        if not mid or _embedding_model(mid):
+            continue
+        try:
+            last_used = float(item.get("lastUsedTime") or 0)
+        except (TypeError, ValueError):
+            last_used = 0.0
+        scored.append((last_used, -idx, mid))
+    scored.sort(reverse=True)
+    out: list[str] = []
+    for _ts, _neg_idx, mid in scored:
+        if mid not in out:
+            out.append(mid)
+    return out
+
+
+def _parse_lmstudio_v0_models(raw: Any) -> tuple[list[str], list[str]] | None:
+    """Parse LM Studio `/api/v0/models` payload into `(loaded, all_chat)` lists."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), list):
+        return None
+    items = raw["data"]
+    if items and not any(isinstance(it, dict) and "state" in it for it in items):
+        return None
+    loaded: list[str] = []
+    all_chat: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if not mid or _embedding_model(mid):
+            continue
+        if mid not in all_chat:
+            all_chat.append(mid)
+        if str(item.get("state") or "").strip().lower() == "loaded" and mid not in loaded:
+            loaded.append(mid)
+    return loaded, all_chat
 
 
 def _parse_host(url: str) -> str:
@@ -314,6 +389,158 @@ class ProviderRegistry:
             raise ValueError(f"Unknown provider: {provider_id}")
         self._cache.get(workspace, {}).pop(provider_id, None)
         return self.test_provider(provider_id, workspace, completion=False)
+
+    def _query_lms_ps(self) -> list[str] | None:
+        lms_bin = find_lms_bin()
+        if not lms_bin:
+            return None
+        try:
+            proc = subprocess.run(
+                [lms_bin, "ps", "--json"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        try:
+            payload = json.loads(proc.stdout.strip() or "[]")
+        except ValueError:
+            return None
+        return _parse_lms_ps_payload(payload)
+
+    def lmstudio_loaded_models(self, workspace: str = PERSONAL) -> dict[str, Any]:
+        """Detect which model(s) are currently loaded in LM Studio (never claims server live when off)."""
+        base = self._base_specs(workspace)["lmstudio"]
+        base_url = base.base_url.rstrip("/")
+        origin = base_url[:-3] if base_url.endswith("/v1") else base_url
+        headers, _ = self._headers("lmstudio", workspace)
+        server_reachable = False
+        v1_models: list[str] = []
+        latency_ms: float | None = None
+        t0 = time.perf_counter()
+        try:
+            with httpx.Client(headers=headers, timeout=httpx.Timeout(2.5, connect=1.5), follow_redirects=False) as client:
+                resp = client.get(origin + "/api/v0/models")
+                latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+                server_reachable = True
+                if resp.status_code == 200:
+                    try:
+                        parsed = _parse_lmstudio_v0_models(resp.json())
+                    except ValueError:
+                        parsed = None
+                    if parsed is not None:
+                        v0_loaded, _ = parsed
+                        if len(v0_loaded) > 1:
+                            lms_order = self._query_lms_ps()
+                            if lms_order:
+                                ordered = [m for m in lms_order if m in v0_loaded]
+                                ordered.extend(m for m in v0_loaded if m not in ordered)
+                                v0_loaded = ordered
+                        route = ProviderRoute(**base.to_dict())
+                        route.checked_at = time.time()
+                        route.latency_ms = latency_ms
+                        route.endpoint_reachable = True
+                        route.models = list(v0_loaded)
+                        route.model_listed = bool(v0_loaded)
+                        route.live = bool(v0_loaded)
+                        if not v0_loaded:
+                            route.completion_ok = False
+                            route.completion_verified = False
+                        detail = (
+                            f"Live: {len(v0_loaded)} loaded model(s) in LM Studio ({', '.join(v0_loaded)})."
+                            if v0_loaded
+                            else "LM Studio server is reachable, but no model is currently loaded."
+                        )
+                        route.detail = redact_text(detail)
+                        route.error = "" if v0_loaded else route.detail
+                        self._remember(workspace, route)
+                        return {
+                            "models": v0_loaded,
+                            "active_model": v0_loaded[0] if v0_loaded else "",
+                            "source": "http_v0",
+                            "server_reachable": True,
+                            "detail": route.detail,
+                        }
+                elif resp.status_code in (404, 405):
+                    v1_resp = client.get(base_url + "/models")
+                    if v1_resp.status_code == 200:
+                        try:
+                            v1_data = v1_resp.json()
+                        except ValueError:
+                            v1_data = None
+                        if isinstance(v1_data, dict) and isinstance(v1_data.get("data"), list):
+                            v1_models = sorted(
+                                dict.fromkeys(
+                                    str(m.get("id"))
+                                    for m in v1_data["data"]
+                                    if isinstance(m, dict) and m.get("id") and not _embedding_model(str(m.get("id")))
+                                )
+                            )
+        except httpx.HTTPError:
+            server_reachable = False
+
+        lms_loaded = self._query_lms_ps()
+        if lms_loaded is not None:
+            route = ProviderRoute(**base.to_dict())
+            route.checked_at = time.time()
+            route.latency_ms = latency_ms
+            route.endpoint_reachable = server_reachable
+            route.models = list(lms_loaded)
+            route.model_listed = bool(lms_loaded)
+            route.live = bool(server_reachable and lms_loaded)
+            if not route.live:
+                route.completion_ok = False
+                route.completion_verified = False
+            if lms_loaded and not server_reachable:
+                detail = (
+                    f"Loaded in LM Studio: {', '.join(lms_loaded)}. Local server at {base_url} is off — "
+                    "enable Local Server in LM Studio or run 'lms server start' to send prompts."
+                )
+            elif lms_loaded and server_reachable:
+                detail = f"Live: {len(lms_loaded)} loaded model(s) in LM Studio ({', '.join(lms_loaded)})."
+            else:
+                detail = "No model is currently loaded in LM Studio."
+            route.detail = redact_text(detail)
+            route.error = "" if route.live else route.detail
+            self._remember(workspace, route)
+            return {
+                "models": lms_loaded,
+                "active_model": lms_loaded[0] if lms_loaded else "",
+                "source": "lms_cli",
+                "server_reachable": server_reachable,
+                "detail": route.detail,
+            }
+
+        if server_reachable and v1_models:
+            route = ProviderRoute(**base.to_dict())
+            route.checked_at = time.time()
+            route.latency_ms = latency_ms
+            route.endpoint_reachable = True
+            route.models = list(v1_models)
+            route.model_listed = True
+            route.live = True
+            route.detail = redact_text(f"Live: {len(v1_models)} model(s) reported by {base_url}.")
+            route.error = ""
+            self._remember(workspace, route)
+            return {
+                "models": v1_models,
+                "active_model": v1_models[0],
+                "source": "http_v1",
+                "server_reachable": True,
+                "detail": route.detail,
+            }
+
+        return {
+            "models": [],
+            "active_model": "",
+            "source": "unavailable",
+            "server_reachable": server_reachable,
+            "detail": redact_text(f"LM Studio is not running at {base_url} and no loaded model was found."),
+        }
 
     def _headers(self, provider_id: str, workspace: str) -> tuple[dict[str, str], str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}

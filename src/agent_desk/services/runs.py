@@ -744,7 +744,16 @@ class RunMixin(ServiceContext):
         if conv is None or conv.workspace != workspace:
             conv = self.store.create_conversation(workspace, session_id)
         provider_id = self.settings.provider(workspace)
-        model = self.settings.model(workspace)
+        if provider_id == "lmstudio":
+            lm_sync = self.sync_lmstudio_model(workspace)
+            if lm_sync.get("source") in ("http_v0", "lms_cli") and not (lm_sync.get("models") or []):
+                raise HermesError(
+                    "No model is currently loaded in LM Studio. Load a model in LM Studio and try again.",
+                    code="no_loaded_model",
+                )
+            model = str(lm_sync.get("selected_model") or self.settings.model(workspace))
+        else:
+            model = self.settings.model(workspace)
 
         # Enforce local-only policy BEFORE touching Hermes. Never catch policy errors.
         self.enforce_local_only(workspace, provider_id)

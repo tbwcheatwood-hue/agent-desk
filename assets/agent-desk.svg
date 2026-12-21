@@ -1,12 +1,71 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="copper" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#eaa072"/>
-      <stop offset="1" stop-color="#b35f33"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#192434"/>
+      <stop offset="55%" stop-color="#101823"/>
+      <stop offset="100%" stop-color="#090e15"/>
     </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2ad7e" stop-opacity="0.65"/>
+      <stop offset="50%" stop-color="#c9784a" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#5fc2a2" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="copper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2ad7e"/>
+      <stop offset="52%" stop-color="#c9784a"/>
+      <stop offset="100%" stop-color="#9b4f28"/>
+    </linearGradient>
+    <linearGradient id="copperBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2ad7e"/>
+      <stop offset="100%" stop-color="#a8572d"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b2738"/>
+      <stop offset="100%" stop-color="#0d141e"/>
+    </linearGradient>
+    <radialGradient id="beaconGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#7bd9b9" stop-opacity="0.65"/>
+      <stop offset="55%" stop-color="#5fc2a2" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#5fc2a2" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect x="14" y="14" width="228" height="228" rx="62" fill="url(#copper)"/>
-  <path d="M74 178 L128 72 L182 178" fill="none" stroke="#1a100a" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M99 142 L157 142" fill="none" stroke="#1a100a" stroke-width="22" stroke-linecap="round"/>
+
+  <!-- Squircle slate base with subtle sheen and beveled border -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#sheen)"/>
+  <rect x="11" y="11" width="234" height="234" rx="51" fill="none" stroke="url(#rim)" stroke-width="5"/>
+
+  <!-- Subtle architectural glow behind the verified beacon -->
+  <circle cx="198" cy="64" r="34" fill="url(#beaconGlow)"/>
+
+  <!-- Run Deck monitor frame -->
+  <rect x="40" y="54" width="176" height="114" rx="20" fill="url(#screen)" stroke="url(#copper)" stroke-width="11"/>
+
+  <!-- Vertical divider splitting the two workspace panes -->
+  <line x1="118" y1="68" x2="118" y2="154" stroke="#2d3e55" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Left pane: warm copper prompt chevron and cursor bar -->
+  <path d="M62 92 L82 111 L62 130" fill="none" stroke="#f2ad7e" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="84" y1="133" x2="104" y2="133" stroke="#c9784a" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Right pane: verified mint accent bar + ivory-slate evidence/diff lines -->
+  <line x1="136" y1="90" x2="192" y2="90" stroke="#5fc2a2" stroke-width="10" stroke-linecap="round"/>
+  <line x1="136" y1="112" x2="184" y2="112" stroke="#e8edf4" stroke-width="9" stroke-linecap="round"/>
+  <line x1="136" y1="133" x2="168" y2="133" stroke="#8494aa" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Weighted architectural copper desk ledge and twin angled supports -->
+  <path d="M88 184 L74 209" fill="none" stroke="#b35f33" stroke-width="11" stroke-linecap="round"/>
+  <path d="M168 184 L182 209" fill="none" stroke="#b35f33" stroke-width="11" stroke-linecap="round"/>
+  <rect x="30" y="176" width="196" height="16" rx="8" fill="url(#copperBar)"/>
+
+  <!-- Upper-right luminous cool-mint verified beacon -->
+  <circle cx="198" cy="64" r="14" fill="#0d141e"/>
+  <circle cx="198" cy="64" r="10.5" fill="#5fc2a2"/>
+  <circle cx="195" cy="61" r="3.2" fill="#e6fff6"/>
 </svg>

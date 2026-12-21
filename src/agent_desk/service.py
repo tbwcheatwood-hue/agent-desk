@@ -95,6 +95,7 @@ class Service(
         )
         self._gateway_lock = threading.RLock()
         self._stop_flags: dict[str, bool] = {}
+        self._lmstudio_seen_loaded: dict[str, set[str]] = {}
 
     # -- cleanup ---------------------------------------------------------------------
     def close(self, *, keep_workspaces: set[str] | None = None) -> None:

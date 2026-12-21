@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from ...contracts import CODING, PERSONAL, WORKSPACES, ServiceCheck
 from ...paths import APP_VERSION
-from ...providers import PROVIDER_LABELS
+from ...providers import NO_LMSTUDIO_MODEL_LABEL, PROVIDER_LABELS
 from ...service import Service
 from ...workspace import ProjectProfile
 from ..theme import PALETTE
@@ -94,6 +94,23 @@ class SetupDialog(QDialog):
     def _fill_models(self, workspace: str, provider_id: str, model_combo: QComboBox) -> None:
         route = self.service.registry.route(workspace, provider_id)
         current = self.service.settings.model(workspace) if provider_id == self.service.settings.provider(workspace) else ""
+        if provider_id == "lmstudio":
+            models = list(route.models) if route else []
+            model_combo.blockSignals(True)
+            model_combo.setEditable(False)
+            model_combo.setToolTip(
+                "Automatically reflects the model currently loaded in LM Studio. "
+                "Switch models in LM Studio and Agent Desk updates automatically."
+            )
+            model_combo.clear()
+            if models:
+                model_combo.addItems(models)
+                model_combo.setCurrentText(current if current in models else models[0])
+            else:
+                model_combo.addItem(NO_LMSTUDIO_MODEL_LABEL)
+                model_combo.setCurrentIndex(0)
+            model_combo.blockSignals(False)
+            return
         models = list(route.models) if route else []
         if current and current not in models:
             models.insert(0, current)
@@ -101,6 +118,8 @@ class SetupDialog(QDialog):
             fallback = self.service.settings.model(workspace)
             models = [fallback] if fallback else []
         model_combo.blockSignals(True)
+        model_combo.setEditable(True)
+        model_combo.setToolTip("Select or type a model name for the active provider")
         model_combo.clear()
         model_combo.addItems(models)
         if current and current in models:
@@ -110,13 +129,25 @@ class SetupDialog(QDialog):
         model_combo.blockSignals(False)
 
     def _provider_changed(self, workspace: str, prov: QComboBox, model: QComboBox) -> None:
-        self._fill_models(workspace, prov.currentData(), model)
-        self._selection_changed(workspace, prov.currentData(), model.currentText())
+        pid = prov.currentData()
+        self._fill_models(workspace, pid, model)
+        self._selection_changed(workspace, pid, model.currentText())
+        if pid == "lmstudio":
+
+            def ok(_info: Any) -> None:
+                if prov.currentData() != "lmstudio":
+                    return
+                self._fill_models(workspace, "lmstudio", model)
+                self._refresh_provider_info()
+                self.on_changed()
+
+            _spawn(self, lambda: self.service.sync_lmstudio_model(workspace), ok)
 
     def _selection_changed(self, workspace: str, provider_id: str, model: str) -> None:
-        if self._loading or not provider_id or not model.strip():
+        clean = model.strip()
+        if self._loading or not provider_id or not clean or clean == NO_LMSTUDIO_MODEL_LABEL:
             return
-        self.service.select_provider(workspace, provider_id, model.strip())
+        self.service.select_provider(workspace, provider_id, clean)
         self._refresh_provider_info()
         self.on_changed()
 
@@ -915,6 +946,10 @@ class SetupDialog(QDialog):
             badge.set_state("skipped_pending_project", "NO PROJECT")
             detail.setText("Approve one project folder to connect Tim's MCP Bridge. Nothing is authorized yet.")
         self._refresh_provider_info()
+        prov_combo = getattr(self, "_prov_combo", {}).get(workspace)
+        model_combo = getattr(self, "_model_combo", {}).get(workspace)
+        if prov_combo is not None and model_combo is not None:
+            self._fill_models(workspace, prov_combo.currentData(), model_combo)
         self._refresh_project_ui()
         self._refresh_key_labels()
         if hasattr(self, "project_label"):

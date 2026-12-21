@@ -40,8 +40,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    from PySide6.QtGui import QIcon
+
     from .ui.main_window import EXTRA_QSS, MainWindow
     from .ui.theme import QSS, ui_font
+    from .ui.widgets import find_app_icon_path
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication([sys.argv[0], *(argv if argv is not None else sys.argv[1:])])
@@ -49,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName("Agent Desk")
     app.setOrganizationName("AgentDesk")
     app.setDesktopFileName("agent-desk")
+    icon_path = find_app_icon_path()
+    app.setWindowIcon(QIcon(str(icon_path)) if icon_path is not None else QIcon.fromTheme("agent-desk"))
     app.setFont(ui_font(10.0))
     app.setStyleSheet(QSS + EXTRA_QSS)
     try:
