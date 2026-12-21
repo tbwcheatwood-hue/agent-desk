@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -15,6 +16,77 @@ from .contracts import ServiceCheck
 PROTOCOL_VERSION = "2025-11-25"
 EXPECTED_READ_TOOLS = ("bridge_health", "ide_read_file", "ide_list_files", "ide_search_text")
 DENIED_WRITE_PATH = ".agent-desk-denied-probe.tmp"
+
+SECRET_ENV_SUBSTRINGS = ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "PRIVATE_KEY", "CREDENTIAL")
+SECRET_ENV_EXACT = frozenset(
+    {
+        "OPENAI_API_KEY",
+        "BORG_GATEWAY_KEY",
+        "API_SERVER_KEY",
+        "ANTHROPIC_API_KEY",
+        "LM_API_KEY",
+        "GITHUB_TOKEN",
+        "AWS_SECRET",
+        "AWS_SECRET_ACCESS_KEY",
+    }
+)
+_SANDBOX_CACHE_TTL = 60.0
+_SANDBOX_CACHE: tuple[float, bool, str] | None = None
+
+
+def _is_secret_env_key(key: str) -> bool:
+    upper = key.upper()
+    if upper in SECRET_ENV_EXACT:
+        return True
+    return any(sub in upper for sub in SECRET_ENV_SUBSTRINGS)
+
+
+def strip_secret_env(env: dict[str, str]) -> dict[str, str]:
+    """Remove secret-bearing environment variable keys before spawning Bridge/tools."""
+    return {k: v for k, v in env.items() if not _is_secret_env_key(k)}
+
+
+def check_sandbox_availability(health: dict[str, Any] | None = None, *, use_cache: bool = False) -> tuple[bool, str]:
+    """Check whether bubblewrap (bwrap) sandboxing is available for Bridge writes/checks."""
+    global _SANDBOX_CACHE
+    if isinstance(health, dict):
+        sandbox = health.get("sandbox")
+        if not isinstance(sandbox, dict) and isinstance(health.get("health"), dict):
+            sandbox = health["health"].get("sandbox")
+        if isinstance(sandbox, dict) and "available" in sandbox:
+            available = bool(sandbox.get("available"))
+            backend = str(sandbox.get("backend") or "sandbox")
+            detail = str(sandbox.get("detail") or sandbox.get("reason") or "")
+            if not detail:
+                detail = f"{backend} available" if available else f"{backend} unavailable"
+            return available, detail
+
+    now = time.monotonic()
+    if use_cache and _SANDBOX_CACHE is not None and (now - _SANDBOX_CACHE[0]) < _SANDBOX_CACHE_TTL:
+        return _SANDBOX_CACHE[1], _SANDBOX_CACHE[2]
+
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        result = (False, "bubblewrap (bwrap) is not installed on PATH.")
+    else:
+        try:
+            proc = subprocess.run(
+                [bwrap, "--ro-bind", "/", "/", "--unshare-net", "--", "/bin/true"],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                result = (True, f"bubblewrap available ({bwrap}).")
+            else:
+                err = (proc.stderr or proc.stdout or "").strip()[:200]
+                result = (False, f"bubblewrap smoke check failed (exit {proc.returncode})" + (f": {err}" if err else "."))
+        except (OSError, subprocess.SubprocessError) as exc:
+            result = (False, f"bubblewrap check failed: {type(exc).__name__}: {exc}")
+
+    _SANDBOX_CACHE = (now, result[0], result[1])
+    return result
 
 
 class BridgeError(RuntimeError):
@@ -49,7 +121,8 @@ class MCPStdioClient:
             "LANG": os.environ.get("LANG", "C.UTF-8"),
             "PYTHONUNBUFFERED": "1",
         }
-        clean_env.update(self.env)
+        clean_env.update(strip_secret_env(self.env))
+        clean_env = strip_secret_env(clean_env)
         self.proc = subprocess.Popen(
             [self.launcher],
             stdin=subprocess.PIPE,
@@ -230,8 +303,9 @@ def bridge_env(
         "BRIDGE_WRITE_ALLOW": allow,
         "BRIDGE_ALLOWED_OPERATIONS": ",".join(allowed_operations or []),
         "BRIDGE_IDE_URL": ide_url,
+        "BRIDGE_SANDBOX": "bwrap",
     }
-    return env
+    return strip_secret_env(env)
 
 
 def call_bridge_tool(launcher: str, env: dict[str, str], tool: str, arguments: dict[str, Any], timeout: float = 90.0) -> dict[str, Any]:
@@ -239,6 +313,11 @@ def call_bridge_tool(launcher: str, env: dict[str, str], tool: str, arguments: d
     with MCPStdioClient(launcher, env, timeout=timeout) as client:
         client.initialize()
         return client.call_tool(tool, arguments, timeout=timeout)
+
+
+def plan_named_check(launcher: str, env: dict[str, str], operation: str, timeout: float = 20.0) -> dict[str, Any]:
+    """Ask Bridge for the exact command plan of a named check without running it."""
+    return call_bridge_tool(launcher, env, "build_plan", {"project": ".", "operation": operation}, timeout=timeout)
 
 
 def probe_bridge(
@@ -295,6 +374,9 @@ def probe_bridge(
                 )
             health = client.call_tool("bridge_health", {})
             data["health"] = health
+            sandbox_available, sandbox_detail = check_sandbox_availability(health)
+            data["sandbox_available"] = sandbox_available
+            data["sandbox_detail"] = sandbox_detail
             if not health.get("ok", False):
                 err = health.get("error") or {}
                 code = err.get("code") if isinstance(err, dict) else ""
@@ -304,6 +386,20 @@ def probe_bridge(
                     ok=False,
                     state="denied" if code in ("KILL_SWITCH", "PATH_DENIED", "READ_ONLY") else "failed",
                     detail=f"Bridge handshake passed, but bridge_health failed: {code or health.get('text', '')}",
+                    checked_at=time.time(),
+                    latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+                    data=data,
+                )
+            if not readonly and not sandbox_available:
+                return ServiceCheck(
+                    service="bridge",
+                    label="Tim's MCP Bridge",
+                    ok=False,
+                    state="sandbox_unavailable",
+                    detail=(
+                        "Required sandbox (bubblewrap) is unavailable; write/check execution is disabled "
+                        f"rather than running on the host. {sandbox_detail}"
+                    ),
                     checked_at=time.time(),
                     latency_ms=round((time.perf_counter() - t0) * 1000, 1),
                     data=data,
