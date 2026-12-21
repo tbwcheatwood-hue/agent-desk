@@ -13,7 +13,7 @@ from typing import Any
 from .contracts import CODING, CODING_MODES, PERSONAL, WORKSPACES
 
 APP_NAME = "Agent Desk"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
 
 
@@ -43,7 +43,16 @@ class AppPaths:
         return cls(root=root.resolve())
 
     def ensure(self) -> None:
-        for p in (self.root, self.homes_dir, self.bridge_dir, self.projects_dir, self.exports_dir):
+        for p in (
+            self.root,
+            self.homes_dir,
+            self.bridge_dir,
+            self.projects_dir,
+            self.exports_dir,
+            self.worktrees_dir,
+            self.backups_dir,
+            self.supervisor_dir,
+        ):
             p.mkdir(parents=True, exist_ok=True)
             try:
                 p.chmod(0o700)
@@ -151,6 +160,18 @@ class AppPaths:
     def exports_dir(self) -> Path:
         return self.root / "exports"
 
+    @property
+    def worktrees_dir(self) -> Path:
+        return self.root / "worktrees"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.root / "backups"
+
+    @property
+    def supervisor_dir(self) -> Path:
+        return self.root / "supervisor"
+
     def profile_home(self, workspace: str) -> Path:
         return self.homes_dir / workspace
 
@@ -160,20 +181,22 @@ class WorkspaceSettings:
     project_root: str | None = None
     mode: str = "personal"
     enabled_checks: list[str] = field(default_factory=list)
+    local_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "project_root": self.project_root,
             "mode": self.mode,
             "enabled_checks": list(self.enabled_checks),
+            "local_only": bool(self.local_only),
         }
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "version": 1,
     "workspaces": {
-        PERSONAL: {"project_root": None, "mode": "personal", "enabled_checks": []},
-        CODING: {"project_root": None, "mode": "ask", "enabled_checks": []},
+        PERSONAL: {"project_root": None, "mode": "personal", "enabled_checks": [], "local_only": False},
+        CODING: {"project_root": None, "mode": "ask", "enabled_checks": [], "local_only": False},
     },
     "selected_provider": {PERSONAL: "borg", CODING: "borg"},
     "selected_model": {PERSONAL: DEFAULT_MODEL, CODING: DEFAULT_MODEL},
@@ -228,6 +251,7 @@ class Settings:
             project_root=raw.get("project_root") or None,
             mode=mode,
             enabled_checks=list(raw.get("enabled_checks") or []),
+            local_only=bool(raw.get("local_only", False)),
         )
         return ws
 
@@ -239,8 +263,17 @@ class Settings:
             raw["enabled_checks"] = []
         elif raw["mode"] not in CODING_MODES:
             raw["mode"] = "ask"
+        raw["local_only"] = bool(raw.get("local_only", False))
         self.data["workspaces"][workspace] = raw
         self.save()
+
+    def local_only(self, workspace: str) -> bool:
+        return bool(self.workspace(workspace).local_only)
+
+    def set_local_only(self, workspace: str, enabled: bool) -> None:
+        ws = self.workspace(workspace)
+        ws.local_only = bool(enabled)
+        self.set_workspace(workspace, ws)
 
     def provider(self, workspace: str) -> str:
         return str(self.data["selected_provider"].get(workspace) or "borg")

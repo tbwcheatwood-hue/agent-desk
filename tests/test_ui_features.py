@@ -471,7 +471,7 @@ def test_setup_maintenance_diagnostics_updates_and_release_notes(desk, monkeypat
 
     monkeypatch.setattr(setup_mod, "ReleaseNotesDialog", FakeReleaseDialog)
     dlg._open_release_notes()
-    assert opened == ["0.2.0"]
+    assert opened == ["0.3.0"]
     dlg.close()
 
 

@@ -23,13 +23,37 @@ RUN_EVENT_KINDS = (
     "tool_proposed",
     "approval_pending",
     "approval_decided",
+    "approval_acknowledged",
+    "approval_stale",
     "tool_completed",
     "failed",
     "cancelled",
     "finished",
     "connection_lost",
+    "acceptance_unknown",
+    "reconnecting",
+    "reattached",
+    "stop_requested",
     "outcome_unknown",
+    "worktree_created",
+    "check_out_of_date",
     "runtime_event",
+)
+
+RUN_STATUSES = (
+    "intent",
+    "submitting",
+    "acceptance_unknown",
+    "queued",
+    "running",
+    "waiting_for_approval",
+    "reconnecting",
+    "stop_requested",
+    "completed",
+    "failed",
+    "cancelled",
+    "outcome_unknown",
+    "unknown",
 )
 
 
@@ -59,6 +83,14 @@ class WorkspaceScope:
     bridge_workspace: str | None = None
     enabled_tools: list[str] = field(default_factory=list)
     config_signature: str = ""
+    canonical_project_root: str | None = None
+    worktree_root: str | None = None
+    worktree_branch: str | None = None
+    worktree_base_commit: str | None = None
+    is_git_repo: bool = False
+    local_only: bool = False
+    sandbox_available: bool | None = None
+    sandbox_detail: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return _dict(asdict(self))
@@ -87,9 +119,19 @@ class ProviderRoute:
     models: list[str] = field(default_factory=list)
     key_source: str = ""
     served_model: str = ""
-    worker: str = "worker not reported"
+    worker: str = "Not reported"
     cloud: bool = False
     error: str = ""
+    endpoint_reachable: bool = False
+    model_listed: bool = False
+    completion_verified: bool = False
+    requested_model: str = ""
+    model_mismatch: bool = False
+    ttfo_ms: float | None = None
+    destination: str = ""
+    locality_verified: bool = False
+    locality_status: str = "unverified"
+    locality_detail: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return _dict(asdict(self))
@@ -169,11 +211,114 @@ class ApprovalRequest:
     description: str = ""
     choices: list[str] = field(default_factory=lambda: ["once", "deny"])
     execution_generation: int | None = None
-    status: str = "pending"  # pending, allowed, denied, expired, stale
+    status: str = "pending"  # pending, allowed, approved, denied, expired, stale
     created_at: float = 0.0
     decided_at: float | None = None
     decision: str = ""
     error: str = ""
+    kind: str = "tool"
+    canonical_project_root: str = ""
+    worktree_root: str = ""
+    affected_files: list[str] = field(default_factory=list)
+    patch_id: str = ""
+    expected_base_hashes: dict[str, str | None] = field(default_factory=dict)
+    patch_diff_hash: str = ""
+    check_operation: str = ""
+    check_command: str = ""
+    sandbox_policy: dict[str, Any] = field(default_factory=dict)
+    scope_summary: str = ""
+    requested_at: float = 0.0
+    decision_state: str = "pending"
+    ack_state: str = "not_sent"
+    ack_at: float | None = None
+    ack_detail: str = ""
+    execution_state: str = "not_run"
+    executed_at: float | None = None
+    execution_detail: str = ""
+    grant_id: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return _dict(asdict(self))
+
+
+@dataclass
+class HermesCapabilities:
+    detected_at: float = 0.0
+    version: str = ""
+    run_submission: bool = False
+    run_events_sse: bool = False
+    run_status: bool = False
+    run_stop: bool = False
+    run_approval: bool = False
+    runs_idempotency: bool = False
+    runs_idempotency_durable: bool = False
+    run_unknown_resolution: bool = False
+    sse_replay: bool = False
+    session_delete: bool = False
+    jobs_api: bool = False
+    jobs_firing_history: str = "latest_only"
+    can_keep_running_without_ui: bool = False
+    limitations: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _dict(asdict(self))
+
+
+@dataclass
+class ReadGrant:
+    id: str
+    workspace: str
+    run_id: str
+    session_id: str
+    canonical_project_root: str
+    worktree_root: str
+    allowed_paths: list[str] = field(default_factory=list)
+    tools: list[str] = field(default_factory=list)
+    created_at: float = 0.0
+    expires_at: float = 0.0
+    revoked_at: float | None = None
+    status: str = "active"
+
+    def to_dict(self) -> dict[str, Any]:
+        return _dict(asdict(self))
+
+
+@dataclass
+class WorktreeRef:
+    id: str
+    workspace: str
+    session_id: str
+    run_id: str
+    canonical_root: str
+    worktree_path: str
+    base_commit: str = ""
+    status: str = "active"
+    created_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return _dict(asdict(self))
+
+
+@dataclass
+class ScheduleReceipt:
+    id: str
+    workspace: str
+    job_id: str
+    job_name: str
+    firing_id: str
+    firing_id_authoritative: bool = False
+    scheduled_at: str = ""
+    actual_run_at: str = ""
+    run_outcome: str = "unknown"
+    delivery_status: str = "not_applicable"
+    result_summary: str = ""
+    error: str = ""
+    delivery_error: str = ""
+    session_id: str = ""
+    coverage_note: str = ""
+    created_at: float = 0.0
+    updated_at: float = 0.0
+    raw: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return _dict(asdict(self))

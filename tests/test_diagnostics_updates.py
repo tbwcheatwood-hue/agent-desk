@@ -115,7 +115,7 @@ def test_check_latest_release_errors_never_raise(fake_http, response, fragment):
 
 
 def test_service_update_check_and_release_notes(desk, monkeypatch):
-    assert desk.current_version() == "0.2.0"
+    assert desk.current_version() == "0.3.0"
     seen = []
     monkeypatch.setattr(
         "agent_desk.services.diagnostics.check_latest_release",
@@ -147,7 +147,7 @@ def test_diagnostics_report_redacts_secrets_and_writes_file(desk, monkeypatch):
     monkeypatch.setattr(desk.registry, "test_provider", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network used")))
     report = desk.diagnostics_report()
     assert "# Agent Desk diagnostics" in report
-    assert "0.2.0" in report and "### personal" in report and "### coding" in report
+    assert "0.3.0" in report and "### personal" in report and "### coding" in report
     assert "run-bad" in report and "boom" in report and "failed" in report
     assert "sk-supersecret123456789" not in report
     assert "secret-token-value-123" not in report and "<redacted>" in report

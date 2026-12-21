@@ -10,7 +10,17 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from typing import Any
 
-from ..contracts import MemoryEntry, ProviderRoute, ServiceCheck, SessionRef, WorkspaceScope
+from ..contracts import (
+    ApprovalRequest,
+    HermesCapabilities,
+    MemoryEntry,
+    ProviderRoute,
+    ReadGrant,
+    ServiceCheck,
+    SessionRef,
+    WorkspaceScope,
+    WorktreeRef,
+)
 from ..hermes import HermesClient, HermesGatewayManager
 from ..paths import AppPaths, Settings
 from ..providers import ProviderRegistry
@@ -64,4 +74,64 @@ class ServiceContext:
         raise NotImplementedError
 
     def _extract_memory_proposals(self, workspace: str, session_id: str, run_id: str, output: str) -> None:
+        raise NotImplementedError
+
+    def detect_hermes_capabilities(self, workspace: str) -> HermesCapabilities:
+        raise NotImplementedError
+
+    def can_keep_running_without_ui(self, workspace: str, run_id: str | None = None) -> tuple[bool, str]:
+        raise NotImplementedError
+
+    def ensure_worktree_for_session(self, session_id: str, *, run_id: str = "") -> WorktreeRef | None:
+        raise NotImplementedError
+
+    def enrich_approval_request(
+        self,
+        req: ApprovalRequest,
+        scope_snapshot: dict[str, Any] | WorkspaceScope | None,
+        *,
+        latest_change: dict[str, Any] | None = None,
+        check_plan: dict[str, Any] | None = None,
+    ) -> ApprovalRequest:
+        raise NotImplementedError
+
+    def validate_approval_freshness(self, req: ApprovalRequest) -> tuple[bool, str, dict[str, Any] | None]:
+        raise NotImplementedError
+
+    def match_read_grant(self, req: ApprovalRequest) -> ReadGrant | None:
+        raise NotImplementedError
+
+    def expire_read_grants_for_run(self, run_id: str) -> int:
+        raise NotImplementedError
+
+    def record_approval_execution(
+        self,
+        run_id: str,
+        tool: str,
+        tool_call_id: str = "",
+        *,
+        patch_id: str = "",
+        operation: str = "",
+        ok: bool,
+        detail: str = "",
+    ) -> None:
+        raise NotImplementedError
+
+    def extract_live_preview(
+        self,
+        scope: WorkspaceScope,
+        session_id: str,
+        run_id: str,
+        pre_count: int = 0,
+        patch_id: str = "",
+    ) -> dict[str, Any] | None:
+        raise NotImplementedError
+
+    def mark_checks_out_of_date(self, workspace: str, session_id: str, reason: str, *, run_id: str = "") -> int:
+        raise NotImplementedError
+
+    def enforce_local_only(self, workspace: str, provider_id: str) -> None:
+        raise NotImplementedError
+
+    def is_session_hidden(self, workspace: str, session_id: str) -> bool:
         raise NotImplementedError
