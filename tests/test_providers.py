@@ -93,9 +93,14 @@ def test_provider_order_labels_and_default_routes(reg):
     assert [r.id for r in routes] == list(PROVIDER_ORDER)
     by_id = {r.id: r for r in routes}
     assert by_id["borg"].configured is False and by_id["borg"].key_source == "not found"
+    assert by_id["borg"].destination == "http://127.0.0.1:8080/v1"
+    assert by_id["borg"].locality_status == "unverified" and by_id["borg"].locality_verified is False
     assert by_id["lmstudio"].configured is True and by_id["lmstudio"].kind == "local"
+    assert by_id["lmstudio"].locality_status == "local_verified" and by_id["lmstudio"].locality_verified is True
     assert by_id["ollama"].base_url == "http://127.0.0.1:11434/v1"
+    assert by_id["ollama"].locality_status == "local_verified" and by_id["ollama"].locality_verified is True
     assert by_id["openai"].configured is False and by_id["openai"].cloud is True
+    assert by_id["openai"].locality_status == "remote_cloud" and by_id["openai"].locality_verified is False
     assert reg.route(PERSONAL, "missing") is None
     assert reg.route(PERSONAL, "ollama").id == "ollama"
 
@@ -219,10 +224,15 @@ def test_test_provider_full_completion_success_and_worker_header(reg, monkeypatc
     assert FakeClient.calls[1]["url"] == "http://127.0.0.1:8080/v1/chat/completions"
     assert body["model"] == "beta" and body["max_tokens"] == 16 and body["temperature"] == 0 and body["stream"] is False
     assert body["messages"] == [{"role": "user", "content": "Reply with OK."}]
-    # Requested model not in list -> first sorted model.
-    FakeClient.responses = [model_list("zeta", "alpha"), completion("OK", model="alpha")]
+    # Requested model not in list -> endpoint reachable, model not listed, completion NOT sent.
+    FakeClient.responses = [model_list("zeta", "alpha")]
+    calls_before = len(FakeClient.calls)
     route2 = reg.test_provider("borg", PERSONAL, model="not-there", completion=True)
-    assert route2.completion_ok is True and FakeClient.calls[-1]["body"]["model"] == "alpha"
+    assert route2.endpoint_reachable is True and route2.model_listed is False
+    assert route2.live is False and route2.completion_ok is False and route2.completion_verified is False
+    assert "not listed" in route2.detail and route2.error == route2.detail
+    assert len(FakeClient.calls) == calls_before + 1
+    assert FakeClient.calls[-1]["kind"] == "GET"
 
 
 @pytest.mark.parametrize(
@@ -296,7 +306,7 @@ def test_chat_success_request_shape_and_normalization(reg, monkeypatch):
 
     FakeClient.responses = [FakeResp(200, {"choices": [{"message": {}}]})]
     empty = reg.chat(PERSONAL, "lmstudio", "local-model", [{"role": "user", "content": "x"}])
-    assert empty["content"] == "" and empty["served_model"] == "local-model" and empty["worker"] == "worker not reported"
+    assert empty["content"] == "" and empty["served_model"] == "Not reported" and empty["worker"] == "Not reported"
 
 
 def test_chat_errors(reg, monkeypatch):
@@ -333,7 +343,7 @@ def test_helper_functions():
     headers = httpx.Headers({"x-served-by": "one", "x-borg-worker": "two"})
     assert _worker_from_headers(headers) == "x-borg-worker: two"
     assert _worker_from_headers(httpx.Headers({"x-backend-node": "n1"})) == "x-backend-node: n1"
-    assert _worker_from_headers(httpx.Headers({})) == "worker not reported"
+    assert _worker_from_headers(httpx.Headers({})) == "Not reported"
 
 
 class DummyHermesClient:
