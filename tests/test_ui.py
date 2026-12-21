@@ -94,8 +94,8 @@ def test_main_window_switching_and_conversation_render(desk):
     assert window.workspace == CODING
     assert window.segment_frame.isVisible() is True
     assert window.ws_buttons[CODING].isChecked()
-    assert window.tabs.count() == 4
-    assert [window.tabs.tabText(i) for i in range(4)] == ["Conversation", "Run Timeline", "Changes", "Artifacts"]
+    assert window.tabs.count() == 5
+    assert [window.tabs.tabText(i) for i in range(5)] == ["Conversation", "Run Timeline", "Changes", "Artifacts", "Run Deck"]
 
     conv = desk.new_conversation(CODING, "First coding chat")
     desk.store.add_message(conv.session_id, "user", "Hello from a stored conversation")
@@ -125,9 +125,9 @@ def test_setup_dialog_without_network_shows_live_policy_fields(desk):
 
 def test_badge_dot_and_empty_state_visibility_states():
     badge = Badge("x", "live")
-    assert badge.text() == "X" and badge._state == "live"
+    assert badge.text() == "✓ X" and badge._state == "live"
     badge.set_state("failed", "broken")
-    assert badge.text() == "BROKEN" and badge._state == "failed"
+    assert badge.text() == "✕ BROKEN" and badge._state == "failed"
     dot = Dot("#112233", 8)
     dot.set_color("#445566")
     assert dot._color == "#445566" and dot.width() == 8
@@ -234,13 +234,16 @@ def test_workspace_and_conversation_guards_while_running(desk, monkeypatch):
     infos = []
     monkeypatch.setattr(main_window_mod.QMessageBox, "information", lambda *a, **k: infos.append(a))
     window.running = True
+    # Workspace switching stays allowed during an active run; conversation guards stay enforced for the busy workspace.
     window._request_workspace(CODING)
+    assert window.workspace == CODING
+    window._request_workspace(PERSONAL)
     assert window.workspace == PERSONAL and window._current_session() == keep.session_id
     window._new_conversation()
     assert window._current_session() == keep.session_id
     window._open_conversation(other.session_id)
     assert window._current_session() == keep.session_id
-    assert len(infos) == 3
+    assert len(infos) == 2
     window.running = False
     window.close()
 
@@ -311,11 +314,11 @@ def test_run_timeline_renders_events_and_empty_state(desk):
         assert summary in labels
     assert any("choice: once" in text for text in labels) and any("error: exit 1" in text for text in labels)
     badges = {b.text(): b._state for b in window.timeline_host.findChildren(Badge)}
-    assert badges["RUNNING"] == "running"
-    assert badges["APPROVAL PENDING"] == "pending"
-    assert badges["APPROVAL DECIDED"] == "approved"
-    assert badges["CHECK.COMPLETED"] == "verified"
-    assert badges["CHECK.FAILED"] == "failed"
+    assert badges["▶ RUNNING"] == "running"
+    assert badges["⏸ APPROVAL PENDING"] == "pending"
+    assert badges["✓ APPROVAL DECIDED"] == "approved"
+    assert badges["✓ CHECK.COMPLETED"] == "verified"
+    assert badges["✕ CHECK.FAILED"] == "failed"
     assert "5 event(s)" in window.timeline_hint.text()
 
     window._new_conversation()
@@ -455,7 +458,7 @@ def test_artifacts_verified_unverified_selection_and_export(desk, tmp_path, monk
     assert "DIFF" in window.artifacts_list.item(2).text()
     assert window.artifact_title.text() == "test check — ok (exit 0)"
     assert window.artifact_verified_badge.isHidden() is False
-    assert window.artifact_verified_badge.text() == "VERIFIED" and window.artifact_verified_badge._state == "verified"
+    assert window.artifact_verified_badge.text() == "✓ VERIFIED" and window.artifact_verified_badge._state == "verified"
     assert '"outcome": "ok"' in window.artifact_view.toPlainText()
     assert "exit code: 0" in window.artifact_meta.text() and "operation: test" in window.artifact_meta.text()
     assert window.artifact_export_btn.isEnabled() is True
@@ -464,7 +467,7 @@ def test_artifacts_verified_unverified_selection_and_export(desk, tmp_path, monk
     window.artifacts_list.setCurrentRow(2)
     QApplication.processEvents()
     assert window.artifact_title.text() == "Proposed diff — src/habit.js"
-    assert window.artifact_verified_badge.text() == "NOT VERIFIED" and window.artifact_verified_badge._state == "not checked"
+    assert window.artifact_verified_badge.text() == "? NOT VERIFIED" and window.artifact_verified_badge._state == "not checked"
     assert "+fixed" in window.artifact_view.toPlainText()
 
     infos = []
@@ -579,13 +582,13 @@ def test_setup_dialog_project_validation_and_check_states(desk):
     dlg._after_checks(CODING, checks, full=False)
     for key in ("hermes", "provider", "bridge"):
         badge, _title, detail = dlg._rows[CODING][key]
-        assert badge._state == "live" and badge.text() == "LIVE"
+        assert badge._state == "live" and badge.text() == "✓ LIVE"
         assert "checked in" in detail.text()
     assert "Coding: 3/3 live checks passed." in dlg.footer_label.text()
 
     dlg._rows[CODING]["hermes"][0].set_state("running", "CHECKING")
     dlg._after_error(CODING, "boom")
     badge, _title, detail = dlg._rows[CODING]["hermes"]
-    assert badge._state == "failed" and badge.text() == "FAILED" and detail.text() == "boom"
+    assert badge._state == "failed" and badge.text() == "✕ FAILED" and detail.text() == "boom"
     assert "Live checks failed: boom" in dlg.footer_label.text()
     dlg.close()

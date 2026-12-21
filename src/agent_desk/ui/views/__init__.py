@@ -6,6 +6,7 @@ from .artifacts import ArtifactsView
 from .changes import ChangesView
 from .conversation import ComposerEdit, ConversationView
 from .inspector import InspectorView
+from .run_deck import RunDeckView
 from .timeline import TimelineView
 
 __all__ = [
@@ -14,5 +15,6 @@ __all__ = [
     "ComposerEdit",
     "ConversationView",
     "InspectorView",
+    "RunDeckView",
     "TimelineView",
 ]

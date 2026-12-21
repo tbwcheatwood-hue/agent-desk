@@ -11,6 +11,8 @@ SHORTCUTS: list[tuple[str, str]] = [
     ("Ctrl+N", "Start a new conversation"),
     ("Ctrl+F", "Focus conversation search"),
     ("Ctrl+1 … Ctrl+4", "Switch between Conversation, Run Timeline, Changes, and Artifacts"),
+    ("Ctrl+5", "Switch to Run Deck"),
+    ("Alt+1 – Alt+4", "Jump between Run Deck stages (Goal, Evidence, Changes, Checks)"),
     ("Ctrl+,", "Open Setup and live checks"),
     ("F1", "Show this keyboard shortcut list"),
     ("Enter", "Send the composer message"),

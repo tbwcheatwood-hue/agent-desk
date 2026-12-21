@@ -79,6 +79,55 @@ class LogoMark(QWidget):
         p.end()
 
 
+_LEADING_STATE_SYMBOLS = ("✓", "▶", "⏸", "↻", "■", "✕", "⊘", "?", "!", "—")
+
+STATE_PREFIXES: dict[str, str] = {
+    "verified": "✓",
+    "completed": "✓",
+    "live": "✓",
+    "ok": "✓",
+    "applied": "✓",
+    "approved": "✓",
+    "finished": "✓",
+    "delivered": "✓",
+    "local_verified": "✓",
+    "running": "▶",
+    "started": "▶",
+    "active": "▶",
+    "submitting": "▶",
+    "queued": "▶",
+    "waiting_for_approval": "⏸",
+    "waiting_approval": "⏸",
+    "approval_pending": "⏸",
+    "pending": "⏸",
+    "proposed": "⏸",
+    "reconnecting": "↻",
+    "stop_requested": "■",
+    "failed": "✕",
+    "denied": "✕",
+    "rejected": "✕",
+    "stale": "✕",
+    "delivery_failed": "✕",
+    "sandbox_unavailable": "✕",
+    "blocked_local_only": "✕",
+    "incompatible_schema": "✕",
+    "interrupted": "✕",
+    "cancelled": "⊘",
+    "remote_cloud": "⊘",
+    "undone": "⊘",
+    "reverted": "⊘",
+    "forgotten": "⊘",
+    "unknown": "?",
+    "outcome_unknown": "?",
+    "acceptance_unknown": "?",
+    "unverified": "?",
+    "not_checked": "?",
+    "out_of_date": "!",
+    "delivery_unverified": "!",
+    "fixture": "!",
+}
+
+
 class Badge(QLabel):
     def __init__(self, text: str = "", state: str = "not checked", parent: QWidget | None = None):
         super().__init__(parent)
@@ -90,7 +139,15 @@ class Badge(QLabel):
         self._state = state
         if text is not None:
             self._text = text
-        self.setText((self._text or state).upper())
+        raw = (self._text or state).upper()
+        key = (state or "").lower().replace(" ", "_")
+        prefix = STATE_PREFIXES.get(key, "")
+        stripped = raw.lstrip()
+        if prefix and stripped and not stripped.startswith(_LEADING_STATE_SYMBOLS):
+            display = f"{prefix} {raw}"
+        else:
+            display = raw
+        self.setText(display)
         self.setStyleSheet(badge_style(state))
 
 

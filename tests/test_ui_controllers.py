@@ -134,6 +134,7 @@ def test_format_helpers_and_run_controller_start_event_delta_stop(desk, monkeypa
 def test_run_controller_approval_auto_and_dialog_fallback(desk, monkeypatch):
     window = MainWindow(desk, auto_start=False)
     window.show()
+    window._request_workspace(CODING)
     monkeypatch.setattr(window, "_run_async", _immediate_async)
     controller: RunController = window.run_controller
     decisions = []
@@ -270,6 +271,7 @@ def test_provider_controller_load_change_test_refresh(desk, monkeypatch):
 def test_run_controller_with_fake_service_permission_lookup(desk, monkeypatch):
     window = MainWindow(desk, auto_start=False)
     window.show()
+    window._request_workspace(CODING)
     monkeypatch.setattr(window, "_run_async", _immediate_async)
     controller: RunController = window.run_controller
 
@@ -287,17 +289,17 @@ def test_run_controller_with_fake_service_permission_lookup(desk, monkeypatch):
 
     fake = FakeService()
     controller.service = fake
-    req = ApprovalRequest(
+    read_req = ApprovalRequest(
         id="run-fake:p1",
         run_id="run-fake",
         session_id="s-fake",
         workspace=CODING,
-        tool="build_run",
-        action="run test",
+        tool="ide_read_file",
+        action="read file",
         choices=["once", "always", "deny"],
     )
     controller.running = True
-    controller.on_approval_request(window, req)
+    controller.on_approval_request(window, read_req)
     assert fake.decisions == [("run-fake:p1", "once", "Auto-approved by saved tool permission.")]
     assert controller._approval_dialogs == {}
 
@@ -326,10 +328,25 @@ def test_run_controller_with_fake_service_permission_lookup(desk, monkeypatch):
         def isVisible(self):
             return True
 
-    fake.grant = None
     monkeypatch.setattr(run_mod, "ApprovalDialog", FakeDialog)
-    controller.on_approval_request(window, req)
-    assert shown == [req]
+    # Write and check tools MUST NEVER be auto-approved even when a standing grant exists.
+    for guarded_tool in ("build_run", "ide_patch_apply"):
+        guarded_req = ApprovalRequest(
+            id=f"run-fake:{guarded_tool}",
+            run_id="run-fake",
+            session_id="s-fake",
+            workspace=CODING,
+            tool=guarded_tool,
+            action="guarded action",
+            choices=["once", "deny"],
+        )
+        controller.on_approval_request(window, guarded_req)
+        assert shown[-1] is guarded_req
+    assert len(fake.decisions) == 1
+
+    fake.grant = None
+    controller.on_approval_request(window, read_req)
+    assert shown[-1] is read_req
     controller._approval_dialogs.clear()
     controller.running = False
     window.close()

@@ -29,8 +29,10 @@ from ...paths import APP_VERSION
 from ...providers import PROVIDER_LABELS
 from ...service import Service
 from ...workspace import ProjectProfile
+from ..theme import PALETTE
 from ..widgets import Badge, FunctionWorker, SectionLabel, clear_layout
 from .common import _header, _scroll, _spawn
+from .route_inspector import RouteInspectorDialog
 from .updates import ReleaseNotesDialog
 
 
@@ -188,6 +190,22 @@ class SetupDialog(QDialog):
         info.setWordWrap(True)
         self._provider_info[PERSONAL] = info
         lay.addWidget(info)
+        self.local_only_checks: dict[str, QCheckBox] = getattr(self, "local_only_checks", {})
+        self.route_inspector_buttons: dict[str, QPushButton] = getattr(self, "route_inspector_buttons", {})
+        policy_row = QHBoxLayout()
+        p_local = QCheckBox("Strict Local-only policy for Personal")
+        p_local.setAccessibleName("Strict Local-only policy for Personal")
+        p_local.setChecked(bool(self.service.settings.local_only(PERSONAL)))
+        p_local.toggled.connect(lambda checked: self._toggle_local_only(PERSONAL, checked))
+        self.local_only_checks[PERSONAL] = p_local
+        policy_row.addWidget(p_local, 1)
+        p_route = QPushButton("Route Inspector…")
+        p_route.setObjectName("ghost")
+        p_route.setAccessibleName("Open Route Inspector for Personal")
+        p_route.clicked.connect(lambda checked=False: self._open_route_inspector(PERSONAL))
+        self.route_inspector_buttons[PERSONAL] = p_route
+        policy_row.addWidget(p_route)
+        lay.addLayout(policy_row)
         SectionLabel("LIVE CHECKS")
         lay.addWidget(SectionLabel("LIVE CHECKS"))
         self._rows[PERSONAL] = {}
@@ -295,6 +313,32 @@ class SetupDialog(QDialog):
         info.setWordWrap(True)
         self._provider_info[CODING] = info
         lay.addWidget(info)
+        self.local_only_checks = getattr(self, "local_only_checks", {})
+        self.route_inspector_buttons = getattr(self, "route_inspector_buttons", {})
+        c_policy_row = QHBoxLayout()
+        c_local = QCheckBox("Strict Local-only policy for Coding")
+        c_local.setAccessibleName("Strict Local-only policy for Coding")
+        c_local.setChecked(bool(self.service.settings.local_only(CODING)))
+        c_local.toggled.connect(lambda checked: self._toggle_local_only(CODING, checked))
+        self.local_only_checks[CODING] = c_local
+        c_policy_row.addWidget(c_local, 1)
+        c_route = QPushButton("Route Inspector…")
+        c_route.setObjectName("ghost")
+        c_route.setAccessibleName("Open Route Inspector for Coding")
+        c_route.clicked.connect(lambda checked=False: self._open_route_inspector(CODING))
+        self.route_inspector_buttons[CODING] = c_route
+        c_policy_row.addWidget(c_route)
+        lay.addLayout(c_policy_row)
+        self.sandbox_blocker_label = QLabel("")
+        self.sandbox_blocker_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sandbox_blocker_label.setWordWrap(True)
+        self.sandbox_blocker_label.setStyleSheet(
+            f"color: {PALETTE['red']}; background: {PALETTE['red_soft']}; border: 1px solid {PALETTE['red']}66; "
+            "border-radius: 8px; padding: 8px 10px; font-weight: 600;"
+        )
+        self.sandbox_blocker_label.setAccessibleName("Sandbox availability warning")
+        self.sandbox_blocker_label.setVisible(False)
+        lay.addWidget(self.sandbox_blocker_label)
         lay.addWidget(SectionLabel("LIVE CHECKS"))
         self._rows[CODING] = {}
         for key, label in (
@@ -668,10 +712,39 @@ class SetupDialog(QDialog):
         self.footer_label.setText(f"OpenAI key cleared for {workspace.title()}.")
         self.on_changed()
 
+    def _toggle_local_only(self, workspace: str, checked: bool) -> None:
+        self.service.settings.set_local_only(workspace, bool(checked))
+        self.footer_label.setText(f"Strict Local-only policy {'enabled' if checked else 'disabled'} for {workspace.title()}.")
+        self.on_changed()
+
+    def _open_route_inspector(self, workspace: str) -> None:
+        dlg = RouteInspectorDialog(self.service, workspace, on_changed=self._after_route_inspector, parent=self)
+        dlg.exec()
+        self._after_route_inspector()
+
+    def _after_route_inspector(self) -> None:
+        checks = getattr(self, "local_only_checks", {})
+        for ws, chk in checks.items():
+            chk.blockSignals(True)
+            chk.setChecked(bool(self.service.settings.local_only(ws)))
+            chk.blockSignals(False)
+        self._refresh_provider_info()
+        self.on_changed()
+
     def _refresh_project_ui(self) -> None:
         if not hasattr(self, "project_label"):
             return
         scope = self.service.scope(CODING)
+        if hasattr(self, "sandbox_blocker_label"):
+            if scope.sandbox_available is False:
+                detail = str(scope.sandbox_detail or "").strip()
+                text = "Sandbox blocker: bubblewrap is unavailable — named checks (build_run) are blocked."
+                if detail:
+                    text += f" {detail}"
+                self.sandbox_blocker_label.setText(text)
+                self.sandbox_blocker_label.setVisible(True)
+            else:
+                self.sandbox_blocker_label.setVisible(False)
         self._loading = True
         ws = self.service.settings.workspace(CODING)
         idx = self.mode_combo.findData(ws.mode)
@@ -802,7 +875,7 @@ class SetupDialog(QDialog):
         for key, (badge, _t, detail) in self._rows[workspace].items():
             if key == "policy":
                 continue
-            if badge.text() == "CHECKING":
+            if "CHECKING" in badge.text():
                 badge.set_state("failed", "FAILED")
                 detail.setText(message)
         self.footer_label.setText(f"Live checks failed: {message}")
