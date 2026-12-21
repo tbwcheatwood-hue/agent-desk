@@ -7,29 +7,47 @@ from pathlib import Path
 
 from ..bridge import probe_bridge
 from ..contracts import CODING, PERSONAL, ProviderRoute, ServiceCheck
-from ..hermes import HermesError
+from ..hermes import HermesError, redact_text
 from ..providers import hermes_check
 from .context import ServiceContext
 
 
 class SetupCheckMixin(ServiceContext):
+    def local_only(self, workspace: str) -> bool:
+        return self.settings.local_only(workspace)
+
+    def set_local_only(self, workspace: str, enabled: bool) -> None:
+        self.settings.set_local_only(workspace, enabled)
+
+    def enforce_local_only(self, workspace: str, provider_id: str) -> None:
+        self.registry.enforce_local_only(workspace, provider_id)
+
     def _provider_check(self, workspace: str, completion: bool) -> tuple[ProviderRoute, ServiceCheck]:
         pid = self.settings.provider(workspace)
         route = self.check_provider(workspace, pid, self.settings.model(workspace), completion=completion)
-        ok = route.live and (route.completion_ok if completion else True)
-        state = (
-            "live"
-            if ok
-            else ("unavailable" if not route.configured else ("denied" if "rejected the credential" in route.detail else "failed"))
-        )
-        if route.live and not route.completion_ok and completion:
-            state = "incompatible_schema" if "completion failed" in route.detail and "HTTP" in route.detail else "failed"
+        detail = redact_text(route.detail)
+        err_text = redact_text(route.error or route.detail).lower()
+        ok = route.live and (route.completion_verified if completion else True)
+        if ok:
+            state = "live"
+        elif "strict local-only policy blocked" in err_text:
+            state = "blocked_local_only"
+        elif not route.configured:
+            state = "unavailable"
+        elif "rejected the credential" in detail:
+            state = "denied"
+        elif route.endpoint_reachable and not route.model_listed:
+            state = "unavailable"
+        elif route.live and not route.completion_verified and completion:
+            state = "incompatible_schema" if "completion failed" in detail and "HTTP" in detail else "failed"
+        else:
+            state = "failed"
         return route, ServiceCheck(
             service=f"provider:{pid}",
             label=route.label,
             ok=ok,
             state=state,
-            detail=route.detail,
+            detail=detail,
             checked_at=route.checked_at or time.time(),
             latency_ms=route.latency_ms,
             data=route.to_dict(),

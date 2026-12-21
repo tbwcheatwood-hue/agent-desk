@@ -4,7 +4,27 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from ...hermes import redact_text
 from ...providers import PROVIDER_LABELS
+
+
+def _route_status_detail(route: Any, *, include_completion: bool) -> str:
+    detail = redact_text(str(getattr(route, "detail", "") or "")).strip()
+    parts: list[str] = [detail] if detail else []
+    if include_completion:
+        served = str(getattr(route, "served_model", "") or "").strip()
+        if served and f"Served model: {served}" not in detail and f"got {served}" not in detail:
+            parts.append(f"Served model: {served}.")
+        worker = str(getattr(route, "worker", "") or "").strip()
+        if worker and worker not in detail:
+            parts.append(f"Worker: {worker}.")
+        mismatch = bool(getattr(route, "model_mismatch", False))
+        if mismatch and "mismatch" not in detail.lower() and "unexpected served model" not in detail.lower():
+            parts.append("MODEL MISMATCH detected.")
+    locality = str(getattr(route, "locality_status", "") or "").strip()
+    if locality and locality.lower() not in detail.lower():
+        parts.append(f"Locality: {locality}.")
+    return redact_text(" ".join(parts).strip())
 
 
 class ProviderController:
@@ -106,14 +126,14 @@ class ProviderController:
 
         def ok(route: Any) -> None:
             set_busy(False)
-            passed = bool(getattr(route, "live", False) and getattr(route, "completion_ok", False))
-            detail = str(getattr(route, "detail", "") or "")
+            passed = bool(getattr(route, "live", False) and getattr(route, "completion_verified", getattr(route, "completion_ok", False)))
+            detail = _route_status_detail(route, include_completion=True)
             self.set_status(f"{label} test {'passed' if passed else 'failed'}: {detail or 'no detail reported'}")
             self.refresh_inspector()
 
         def err(message: str) -> None:
             set_busy(False)
-            self.set_status(f"{label} test failed: {message}")
+            self.set_status(f"{label} test failed: {redact_text(message)}")
             self.refresh_inspector()
 
         run_async(lambda: self.service.check_provider(workspace, pid, model, completion=True), ok, err)
@@ -134,13 +154,13 @@ class ProviderController:
             set_busy(False)
             self.load(workspace)
             count = len(getattr(route, "models", []) or [])
-            detail = str(getattr(route, "detail", "") or "")
+            detail = _route_status_detail(route, include_completion=False)
             self.set_status(f"{label}: {count} model(s) reported. {detail}".strip())
             self.refresh_inspector()
 
         def err(message: str) -> None:
             set_busy(False)
-            self.set_status(f"Model refresh failed for {label}: {message}")
+            self.set_status(f"Model refresh failed for {label}: {redact_text(message)}")
             self.refresh_inspector()
 
         run_async(lambda: self.service.refresh_provider_route(workspace, pid), ok, err)
