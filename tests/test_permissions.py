@@ -77,9 +77,12 @@ def test_decide_approval_records_session_and_always_grants_and_sends_once(desk, 
     grant = desk.find_tool_permission(CODING, "ide_read_file", "s1")
     assert grant["scope"] == "session" and grant["session_id"] == "s1"
     assert desk.find_tool_permission(CODING, "ide_read_file", "other") is None
-    event = desk.store.list_events("r1")[-1]
-    assert event["kind"] == "approval_decided" and event["data"]["choice"] == "session"
-    assert event["data"]["hermes_choice"] == "once" and event["data"]["permission"]["scope"] == "session"
+    events = desk.store.list_events("r1")
+    decided_event = next(e for e in reversed(events) if e["kind"] == "approval_decided")
+    ack_event = events[-1]
+    assert decided_event["data"]["choice"] == "session"
+    assert decided_event["data"]["hermes_choice"] == "once" and decided_event["data"]["permission"]["scope"] == "session"
+    assert ack_event["kind"] == "approval_acknowledged" and ack_event["data"]["choice"] == "session"
 
     _approval(desk, "a-always", tool="ide_git_status")
     result2 = desk.decide_approval("a-always", "always")
@@ -88,13 +91,15 @@ def test_decide_approval_records_session_and_always_grants_and_sends_once(desk, 
     assert desk.find_tool_permission(CODING, "ide_git_status", "any-session")["scope"] == "always"
 
     _approval(desk, "a-write-refused", tool="ide_patch_apply")
-    with pytest.raises(ValueError, match="Standing permissions are not allowed"):
+    with pytest.raises(HermesError, match="forbidden") as exc_info:
         desk.decide_approval("a-write-refused", "always")
+    assert exc_info.value.code == "broad_grant_forbidden"
     assert desk.find_tool_permission(CODING, "ide_patch_apply", "any-session") is None
 
     _approval(desk, "a-check-refused", tool="build_run")
-    with pytest.raises(ValueError, match="Standing permissions are not allowed"):
+    with pytest.raises(HermesError, match="forbidden") as exc_info2:
         desk.decide_approval("a-check-refused", "session")
+    assert exc_info2.value.code == "broad_grant_forbidden"
     assert desk.find_tool_permission(CODING, "build_run", "s1") is None
 
     _approval(desk, "a-once", tool="ide_patch_preview")

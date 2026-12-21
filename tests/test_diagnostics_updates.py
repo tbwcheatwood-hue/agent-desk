@@ -122,7 +122,7 @@ def test_service_update_check_and_release_notes(desk, monkeypatch):
         lambda version: seen.append(version) or {"ok": True, "current": version, "latest": "0.3.0", "update_available": True},
     )
     result = desk.check_for_update()
-    assert seen == ["0.2.0"] and result["latest"] == "0.3.0"
+    assert seen == ["0.3.0"] and result["latest"] == "0.3.0"
     notes = release_notes.notes_for("0.2.0")
     assert "Run recovery" in notes and "approvals" in notes
     assert release_notes.notes_for("v0.2.0") == notes
@@ -152,7 +152,7 @@ def test_diagnostics_report_redacts_secrets_and_writes_file(desk, monkeypatch):
     assert "sk-supersecret123456789" not in report
     assert "secret-token-value-123" not in report and "<redacted>" in report
     summary = desk.environment_summary(CODING)
-    assert "Agent Desk 0.2.0" in summary and "coding" in summary and "provider=borg" in summary
+    assert "Agent Desk 0.3.0" in summary and "coding" in summary and "provider=borg" in summary
     desk.set_openai_key(PERSONAL, "sk-summarysecret12345", remember=False)
     assert "sk-summarysecret12345" not in desk.environment_summary(PERSONAL)
     path = desk.write_diagnostics(CODING)

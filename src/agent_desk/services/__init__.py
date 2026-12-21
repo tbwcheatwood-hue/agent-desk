@@ -1,5 +1,6 @@
 """Domain mixins composed into the application Service facade."""
 
+from .approvals import ApprovalMixin
 from .artifacts import ArtifactMixin
 from .common import (
     CODING_PORT,
@@ -24,6 +25,7 @@ from .skills import SkillMixin
 from .workspaces import WorkspaceMixin
 
 __all__ = [
+    "ApprovalMixin",
     "ArtifactMixin",
     "ConversationMixin",
     "DiagnosticsMixin",

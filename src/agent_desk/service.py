@@ -42,6 +42,7 @@ from .services import (
     MEMORY_DELIMITER,
     PERSONAL_PORT,
     TERMINAL_RUN_STATUSES,
+    ApprovalMixin,
     ArtifactMixin,
     ConversationMixin,
     DiagnosticsMixin,
@@ -68,6 +69,7 @@ class Service(
     RuntimeMixin,
     SetupCheckMixin,
     ConversationMixin,
+    ApprovalMixin,
     RunMixin,
     ExtractionMixin,
     ArtifactMixin,
@@ -85,17 +87,23 @@ class Service(
         self.settings = settings or Settings(self.paths)
         self.store = store or Store(self.paths.db_file)
         self.registry = ProviderRegistry(self.paths, self.settings)
-        self.gateways = HermesGatewayManager(self.paths, self.settings, self.scope)
+        self.gateways = HermesGatewayManager(
+            self.paths,
+            self.settings,
+            self.scope,
+            active_run_checker=lambda ws: bool(self.store.list_active_runs(ws)),
+        )
         self._gateway_lock = threading.RLock()
         self._stop_flags: dict[str, bool] = {}
         self._delivery_seen: dict[str, str] = {}
 
     # -- cleanup ---------------------------------------------------------------------
-    def close(self) -> None:
-        self.stop_gateways()
+    def close(self, *, keep_workspaces: set[str] | None = None) -> None:
+        self.stop_gateways(keep_workspaces=keep_workspaces)
 
 
 __all__ = [
+    "ApprovalMixin",
     "ArtifactMixin",
     "ArtifactRef",
     "ApprovalRequest",

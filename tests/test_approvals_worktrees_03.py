@@ -13,7 +13,6 @@ import pytest
 from agent_desk import bridge as bridge_mod
 from agent_desk.contracts import CODING, PERSONAL, ApprovalRequest, ChangeRef
 from agent_desk.service import Service
-from agent_desk.services.approvals import ApprovalMixin
 from agent_desk.workspace import ScopeError, tool_caps
 from agent_desk.worktrees import (
     compute_worktree_diff,
@@ -25,10 +24,6 @@ from agent_desk.worktrees import (
     verify_expected_base_hashes,
     worktree_snapshot,
 )
-
-
-class _ApprovalService(ApprovalMixin, Service):
-    pass
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -55,7 +50,7 @@ def approval_desk(tmp_path, monkeypatch):
     runtime.mkdir()
     monkeypatch.setenv("AGENT_DESK_HOME", str(home))
     monkeypatch.setenv("AGENT_DESK_HERMES_RUNTIME_HOME", str(runtime))
-    svc = _ApprovalService()
+    svc = Service()
     yield svc
     try:
         svc.stop_gateways()
