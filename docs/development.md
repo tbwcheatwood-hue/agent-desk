@@ -57,44 +57,46 @@ Agent Desk keeps compatibility facades at the original import paths while the im
 agent-desk/
 ├── bin/agent-desk                 launcher (venv python -m agent_desk.app)
 ├── install-linux.sh               per-user launcher, menu entry, desktop shortcut
-├── packaging/                     desktop template, AppRun, .deb and self-contained AppImage build scripts
-├── scripts/                       live_verify.py (opt-in live checks), smoke_package.sh
+├── packaging/                     desktop template, AppRun, requirements-appimage.txt, .deb and AppImage build scripts
+├── scripts/                       live_verify.py (opt-in live checks), smoke_package.sh (--appimage-only / --deb-only)
 ├── assets/agent-desk.svg
 ├── pyproject.toml                 metadata, dev extras, ruff/mypy/pytest config
 ├── CHANGELOG.md                   release history
-├── .github/workflows/ci.yml       verify + Linux package build/smoke jobs
-├── .github/workflows/release.yml  tag release: verify, build, checksums, GitHub Release
+├── .github/workflows/ci.yml       verify + package-appimage (ubuntu-24.04) + package-deb (debian:trixie)
+├── .github/workflows/release.yml  tag release: verify, both packages, checksums, GitHub Release
 ├── docs/                          architecture, providers, development, verification, troubleshooting, screenshots
 ├── src/agent_desk/
 │   ├── contracts.py               WorkspaceScope, ProviderRoute, SessionRef, ToolCapability,
-│   │                              RunEvent, ApprovalRequest, ArtifactRef, ChangeRef,
-│   │                              MemoryEntry, SkillEntry, ScheduleEntry, Handoff
+│   │                              RunEvent, ApprovalRequest, ArtifactRef, ChangeRef, WorktreeRef,
+│   │                              ReadGrant, HermesCapabilities, ScheduleReceipt, MemoryEntry,
+│   │                              SkillEntry, ScheduleEntry, Handoff
 │   ├── paths.py                   AppPaths, Settings, profile home runtime borrowing, env files
-│   ├── store.py                   SQLite schema and CRUD
-│   ├── providers.py               provider routes, live checks, chat, key handling
-│   ├── bridge.py                  stdio MCP client, Bridge env/write allowlist, probe
+│   ├── store.py                   SQLite schema, intent ledger, receipts, hidden sessions, grants, CRUD
+│   ├── providers.py               provider routes, strict Local-only policy, live checks, chat, redaction
+│   ├── bridge.py                  stdio MCP client, Bridge env/write allowlist, sandbox probe
 │   ├── workspace.py               project validation/detection, Node demo, tool capability map
-│   ├── hermes.py                  Runs/Jobs/Sessions client, SSE, event normalization, gateway manager
+│   ├── worktrees.py               disposable Git worktrees, snapshots, base-hash verification, patch export
+│   ├── hermes.py                  Runs/Jobs/Sessions client, capabilities, SSE replay, event normalization, gateway manager
+│   ├── supervisor.py              detached single-owner RunSupervisor for UI-less run continuation
 │   ├── service.py                 compatibility facade re-exporting Service and helpers
-│   ├── services/                  domain modules: runs, recovery, conversations, changes/artifacts,
-│   │                              setup checks, diagnostics, memory, skills, schedules, handoff,
-│   │                              tool permissions, updates
+│   ├── services/                  domain modules: common, context, runs, approvals, artifacts,
+│   │                              conversations, extraction, runtime, setup, diagnostics, memory,
+│   │                              skills, schedules, handoff, workspaces
 │   ├── updates.py                 GitHub Releases update check (no auto-install)
 │   ├── release_notes.py           bundled release notes for What's new
 │   ├── app.py                     QApplication entry point and CLI
 │   └── ui/
 │       ├── theme.py               ink-slate palette, copper active, cool green verified, QSS
-│       ├── widgets.py             logo, badges, message bubbles, empty state, background worker,
-│       │                          shared scroll/monospace helpers
+│       ├── widgets.py             logo, badges with non-color prefixes, bubbles, empty state, workers
 │       ├── controllers/           run lifecycle/approvals, provider selection, artifact export, handoff
-│       ├── dialogs/               compatibility package re-exporting all dialog modules
-│       │                          (setup, approval, memory, skills, schedules, handoff,
-│       │                          permissions/audit, release notes/shortcuts)
-│       ├── views/                 conversation, timeline, changes (file-by-file diff), artifacts,
-│       │                          inspector panels
-│       └── main_window.py         window shell, layout, navigation, and controller wiring
-└── tests/                         contracts, backend, store, providers, hermes, bridge,
-                                   workspace, recovery, permissions, updates, and offscreen UI tests
+│       ├── dialogs/               setup, approval, memory, skills, schedules/inbox, handoff,
+│       │                          permissions/audit, route_inspector, release notes/shortcuts
+│       ├── views/                 run_deck (4-stage cockpit), conversation, timeline, changes
+│       │                          (file-by-file diff), artifacts, inspector panels
+│       └── main_window.py         window shell, multi-workspace run slots, walk-away close, navigation
+└── tests/                         contracts, backend, store, providers, hermes, bridge, workspace,
+                                   recovery, permissions, updates, 0.3 feature suites, offscreen UI tests,
+                                   and test_release_gates_03.py (6 end-to-end release gates)
 ```
 
 Shared contracts are `WorkspaceScope`, `ProviderRoute`, `SessionRef`, `ToolCapability`, `RunEvent`, `ApprovalRequest`, and `ArtifactRef`, plus supporting records for changes, memory, skills, schedules, and handoffs.
@@ -121,31 +123,41 @@ ruff format --check .
 mypy src
 ```
 
-CI has two jobs on pushes and pull requests:
+CI has three jobs on pushes and pull requests:
 
-- **verify**: `ruff check .`, `ruff format --check .`, `mypy src`, and the full headless pytest suite with `QT_QPA_PLATFORM=offscreen` on Python 3.12.
-- **package**: builds the `.deb` and AppImage on Ubuntu 24.04, checks package contents, installs and smoke-tests the `.deb`, extracts the AppImage and checks `--version` plus offscreen startup, and uploads both artifacts.
+- **verify** (`ubuntu-24.04`): `ruff check .`, `ruff format --check .`, `mypy src`, and the full headless pytest suite with `QT_QPA_PLATFORM=offscreen` on Python 3.12 (shared Qt runtime libraries only).
+- **package-appimage** (`ubuntu-24.04`, primary): installs ONLY shared Qt runtime libraries, `desktop-file-utils`, `curl`, and `uv` (no `python3-pyside6.qtwidgets`), downloads pinned `appimagetool` `1.9.0`, builds the self-contained AppImage from pinned Python 3.12.16 and `packaging/requirements-appimage.txt`, runs `./scripts/smoke_package.sh --appimage-only dist`, and uploads `agent-desk-appimage`.
+- **package-deb** (`container: debian:trixie`): installs `python3-pyside6.qtwidgets`, `python3-httpx`, `python3-yaml`, `dpkg`, `desktop-file-utils`, and shared Qt runtime libraries, builds `./packaging/build-deb.sh`, installs `apt-get install -y ./dist/agent-desk_*.deb`, verifies `agent-desk --version` and offscreen startup (exit 124, no traceback), runs `./scripts/smoke_package.sh --deb-only dist`, and uploads `agent-desk-deb`.
 
-The tag-triggered `.github/workflows/release.yml` repeats verification, builds both packages, runs the smoke test, generates `SHA256SUMS`, and publishes the files with `gh release create`. See [.github/workflows/ci.yml](../.github/workflows/ci.yml) and [.github/workflows/release.yml](../.github/workflows/release.yml).
+The tag-triggered `.github/workflows/release.yml` runs the same `verify`, `package-appimage`, and `package-deb` jobs, and only after all three pass does the `release` job download both artifacts, generate `SHA256SUMS`, and publish with `gh release create`. See [.github/workflows/ci.yml](../.github/workflows/ci.yml) and [.github/workflows/release.yml](../.github/workflows/release.yml).
 
 ## Linux packaging
 
+| Format | Status | Target distributions |
+| --- | --- | --- |
+| **Bundled AppImage** (`packaging/build-appimage.sh`) | Primary | **Ubuntu 24.04** and modern x86_64 glibc Linux desktops. Does not require distro PySide6 packages. |
+| **Debian package `.deb`** (`packaging/build-deb.sh`) | Secondary (distro-dependent) | Verified **only** on distributions that ship `python3-pyside6.qtwidgets` and pass install + launch (CI uses **`debian:trixie`**). **Not Ubuntu 24.04** (use the AppImage on Ubuntu 24.04). |
+
 Both packaging scripts are idempotent and write only under `dist/`:
 
-- **Debian package**: `packaging/build-deb.sh` uses `dpkg-deb` to build `dist/agent-desk_<version>_<arch>.deb`. It installs source under `/opt/agent-desk`, adds an `/usr/bin/agent-desk` wrapper, desktop entry, icon, docs, changelog, and depends on distro packages for Python 3, PySide6, httpx, PyYAML, and Qt runtime libraries. It validates the generated desktop file when `desktop-file-validate` is available.
-- **AppImage**: `packaging/build-appimage.sh` downloads a standalone Python runtime with `uv`, installs Agent Desk plus `PySide6-Essentials`, `httpx`, and `PyYAML` into `usr/lib/python-packages`, and stages `dist/AgentDesk.AppDir` with `packaging/AppRun`. It does not copy the local `.venv` or depend on the host Python at runtime. `AppRun` selects the bundled runtime from `usr/python/bin`. Use `--stage-only` to stop before `appimagetool`; otherwise `appimagetool` must be on `PATH` (or `APPIMAGETOOL` must point to it) or the script exits non-zero. Set `AGENT_DESK_STANDALONE_PYTHON` to an unpacked standalone Python root, `AGENT_DESK_UV` to a `uv` binary, or `ARCH` for another architecture. `uv` is required in all cases to install dependencies.
+- **AppImage**: `packaging/build-appimage.sh` downloads a pinned standalone Python runtime (`AGENT_DESK_PYTHON_SERIES`, default `3.12.16`, falling back to `AGENT_DESK_PYTHON_VERSION`) with `uv`, installs Agent Desk (`--no-deps`) plus pinned dependencies from `packaging/requirements-appimage.txt` into `usr/lib/python-packages`, and stages `dist/AgentDesk.AppDir` with `packaging/AppRun`. It does not copy the local `.venv` or depend on the host Python at runtime. `AppRun` selects the bundled runtime from `usr/python/bin`. Use `--stage-only` to stop before `appimagetool`; otherwise `appimagetool` must be on `PATH` (or `APPIMAGETOOL` must point to it). Set `AGENT_DESK_STANDALONE_PYTHON` to an unpacked standalone Python root, `AGENT_DESK_UV` to a `uv` binary, or `ARCH` for another architecture. `uv` is required in all cases to install dependencies.
+- **Debian package**: `packaging/build-deb.sh` uses `dpkg-deb` to build `dist/agent-desk_<version>_<arch>.deb`. It installs source under `/opt/agent-desk`, adds an `/usr/bin/agent-desk` wrapper, desktop entry, icon, docs, changelog, and depends on distro packages for Python 3, PySide6 (`python3-pyside6.qtwidgets | python3-pyside6`), httpx, PyYAML, and Qt runtime libraries. It validates the generated desktop file when `desktop-file-validate` is available.
 
 Local build and smoke commands:
 
 ```bash
-./packaging/build-deb.sh
 APPIMAGETOOL=/path/to/appimagetool ./packaging/build-appimage.sh
-./scripts/smoke_package.sh dist
+./scripts/smoke_package.sh --appimage-only dist
+
+./packaging/build-deb.sh
+./scripts/smoke_package.sh --deb-only dist
 ```
 
-`scripts/smoke_package.sh` checks `.deb` metadata/contents and desktop validation, then extracts the AppImage, runs `AppRun --version`, and checks that an offscreen startup stays alive for 5 seconds with a temporary home.
+`scripts/smoke_package.sh` accepts `--appimage-only`, `--deb-only`, or defaults to both. For `.deb` it checks metadata/contents, extracts, validates `.desktop`, and runs `--version` when system Python has `httpx`/`PyYAML`. For AppImage it extracts via `--appimage-extract`, runs `AppRun --version`, verifies offscreen startup stays alive for 5 seconds (exit 124), and checks the startup log for Python tracebacks or import errors.
 
-Local verification on 2026-12-20 (Ubuntu, Python 3.14 host): `.deb` built and inspected; self-contained AppDir built (about 355 MB uncompressed, primarily bundled Python and PySide6); AppImage built (about 101 MB); `scripts/smoke_package.sh dist` passed, including AppImage offscreen startup. The GitHub Actions packaging and release jobs were added but not observed running on GitHub yet.
+Packaging evidence:
+- In 0.2.0 (2026-12-20, Ubuntu, Python 3.14 host), `.deb` and self-contained AppImage built locally and passed `scripts/smoke_package.sh dist` (AppDir ~355 MB uncompressed, AppImage ~101 MB).
+- In 0.3.0, `packaging/requirements-appimage.txt` was compiled with `uv 0.14.0` (`--python-version 3.12`, resolving against `cpython-3.12.16-linux-x86_64-gnu`), and the split `package-appimage` (`ubuntu-24.04`) / `package-deb` (`debian:trixie`) CI and release workflows were validated syntactically (`yaml.safe_load` and `bash -n`). These 0.3.0 GitHub Actions jobs have **not** been observed running on GitHub yet.
 
 ## Screenshot assets
 
@@ -175,7 +187,9 @@ Tested live on the build machine on 2026-12-20 with Hermes v1.0.7, live Borg `qw
 | Diagnostics export, permission grants/revoke/audit, provider test/refresh, shortcut/dialog flows | **Unit/headless tested only** | Covered by automated tests with stubs; no live provider completion was run for the top-bar Test action. |
 | Update check and release notes | **Unit/headless tested only** | GitHub release lookup is mocked in tests; no real published release was checked yet. Nothing installs automatically. |
 | OpenAI, LM Studio, Ollama live completions | **Not live tested** | Implemented with explicit selection and no fallback. OpenAI key storage (session vs profile `.env` 0600) is unit tested with a placeholder key; no real completion was run against these three providers. Ollama was not listening. Use `scripts/live_verify.py --provider NAME` when services and keys are available. |
-| Automated tests | **Run locally and in CI** | The expanded suite covers contracts, backend, store, providers, Hermes, Bridge, workspace, fixture extraction, recovery, conversations, diagnostics, permissions, updates, controllers, diff parsing, and headless UI flows. Run `pytest` or CI for the current count. |
+| Automated tests | **Run locally and CI-configured** | Covers contracts, backend, store, providers, Hermes, Bridge, workspace, recovery, conversations, diagnostics, permissions, updates, controllers, diff parsing, 0.3 feature suites (`test_run_lifecycle_03.py`, `test_approvals_worktrees_03.py`, `test_personal_inbox_03.py`, `test_route_inspector_03.py`, `test_run_deck_ui_03.py`), and `test_release_gates_03.py` (6 release gates via loopback HTTP/SSE fixture servers, disposable Git repos, and offscreen Qt). |
+| 0.3 release gates (idempotent replay, restart recovery, stale worktree mutation, read-grant revocation & workspace isolation, durable inbox / verified remote delete, Route Inspector & strict Local-only redaction) | **Fixture/offscreen tested** | Exercised in `tests/test_release_gates_03.py` against local `ThreadingHTTPServer` loopback HTTP/SSE fixtures, real disposable Git repos, temp `AGENT_DESK_HOME`, and offscreen Qt widgets. Not yet live tested against an updated Hermes server or paid/external providers. |
+| 0.3 split Linux CI packaging (`package-appimage` on `ubuntu-24.04`, `package-deb` on `debian:trixie`) | **CI-configured (not yet observed on GitHub)** | Workflows validated with `yaml.safe_load`; scripts validated with `bash -n`; `packaging/requirements-appimage.txt` generated with `uv pip compile --python-version 3.12`. Full CI runs have not been observed on GitHub yet. |
 
 Both live tests in this round used a fresh isolated test home and alternate localhost ports 8660/8661, because the installed app was open on the default ports 8650/8651. The installed app's gateways and data were not touched.
 

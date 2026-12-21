@@ -7,15 +7,33 @@ on:
 permissions:
   contents: read
 
+env:
+  QT_QPA_PLATFORM: offscreen
+  AGENT_DESK_AUTOSTART: "0"
+  PYTHONUNBUFFERED: "1"
+  # Shared Qt runtime libraries needed by both the bundled AppImage and system PySide6.
+  # Distro-specific Python packages (python3-pyside6.qtwidgets, python3-httpx,
+  # python3-yaml) are installed only in the debian:trixie package-deb job.
+  QT_RUNTIME_LIBS: >-
+    libdbus-1-3
+    libegl1
+    libgl1
+    libxcb-cursor0
+    libxcb-icccm4
+    libxcb-image0
+    libxcb-keysyms1
+    libxcb-render-util0
+    libxcb-shape0
+    libxcb-xkb1
+    libxkbcommon-x11-0
+    libxkbcommon0
+  APPIMAGETOOL_VERSION: "1.9.0"
+
 jobs:
   verify:
     name: Lint, type check, and headless tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      QT_QPA_PLATFORM: offscreen
-      AGENT_DESK_AUTOSTART: "0"
-      PYTHONUNBUFFERED: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -30,13 +48,7 @@ jobs:
       - name: Install Qt runtime libraries for headless PySide6
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libdbus-1-3 \
-            libegl1 \
-            libgl1 \
-            libxcb-cursor0 \
-            libxkbcommon-x11-0 \
-            libxkbcommon0
+          sudo apt-get install -y --no-install-recommends $QT_RUNTIME_LIBS
 
       - name: Install package and development tools
         run: |
@@ -55,88 +67,105 @@ jobs:
       - name: Run test suite headless
         run: python -m pytest
 
-  package:
-    name: Build and smoke-test Linux packages
+  package-appimage:
+    name: Build and smoke-test bundled AppImage (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      QT_QPA_PLATFORM: offscreen
-      AGENT_DESK_AUTOSTART: "0"
-      PYTHONUNBUFFERED: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install packaging and Qt runtime libraries
+      - name: Install shared Qt runtime libraries and desktop-file-utils
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            curl \
             desktop-file-utils \
-            libdbus-1-3 \
-            libegl1 \
-            libgl1 \
-            libxcb-cursor0 \
-            libxcb-icccm4 \
-            libxcb-image0 \
-            libxcb-keysyms1 \
-            libxcb-render-util0 \
-            libxcb-shape0 \
-            libxcb-xkb1 \
-            libxkbcommon-x11-0 \
-            libxkbcommon0 \
-            python3-httpx \
-            python3-pyside6.qtwidgets \
-            python3-yaml
+            $QT_RUNTIME_LIBS
 
-      - name: Download appimagetool
+      - name: Download pinned appimagetool release
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
+          # Pinned versioned release (no SHA256 digest is published in the upstream release metadata).
           curl -fsSL -o "$RUNNER_TEMP/tools/appimagetool" \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
           chmod +x "$RUNNER_TEMP/tools/appimagetool"
 
-      - name: Build Debian package
-        run: ./packaging/build-deb.sh
-
-      - name: Inspect and install Debian package
-        run: |
-          dpkg-deb --info dist/agent-desk_*.deb
-          dpkg-deb --contents dist/agent-desk_*.deb | tee "$RUNNER_TEMP/deb-contents.txt" >/dev/null
-          grep -q '/opt/agent-desk/src/agent_desk/app.py' "$RUNNER_TEMP/deb-contents.txt"
-          grep -q '/usr/bin/agent-desk' "$RUNNER_TEMP/deb-contents.txt"
-          sudo apt-get install -y ./dist/agent-desk_*.deb
-          agent-desk --version
-          smoke_home="$(mktemp -d)"
-          set +e
-          AGENT_DESK_HOME="$smoke_home" AGENT_DESK_AUTOSTART=0 QT_QPA_PLATFORM=offscreen \
-            timeout 5 agent-desk --home "$smoke_home" --no-autostart
-          code=$?
-          set -e
-          if [ "$code" -ne 124 ]; then
-            echo "Installed .deb startup exited with $code (expected timeout 124)" >&2
-            exit 1
-          fi
-
-      - name: Build AppImage
+      - name: Build bundled AppImage
         env:
           APPIMAGETOOL: ${{ runner.temp }}/tools/appimagetool
         run: ./packaging/build-appimage.sh
 
-      - name: Smoke-test packaged artifacts
-        run: ./scripts/smoke_package.sh dist
+      - name: Smoke-test AppImage
+        run: ./scripts/smoke_package.sh --appimage-only dist
 
-      - name: Upload package artifacts
+      - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:
-          name: linux-packages
-          path: |
-            dist/agent-desk_*.deb
-            dist/agent-desk-*.AppImage
+          name: agent-desk-appimage
+          path: dist/agent-desk-*.AppImage
+
+  package-deb:
+    name: Build, install, and smoke-test Debian package (debian:trixie)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging tools, distro Python deps, and shared Qt runtime libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            desktop-file-utils \
+            dpkg \
+            $QT_RUNTIME_LIBS \
+            python3-httpx \
+            python3-pyside6.qtwidgets \
+            python3-yaml
+
+      - name: Build Debian package
+        run: ./packaging/build-deb.sh
+
+      - name: Inspect, install, and launch Debian package
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          dpkg-deb --info dist/agent-desk_*.deb
+          dpkg-deb --contents dist/agent-desk_*.deb | tee /tmp/deb-contents.txt >/dev/null
+          grep -q '/opt/agent-desk/src/agent_desk/app.py' /tmp/deb-contents.txt
+          grep -q '/usr/bin/agent-desk' /tmp/deb-contents.txt
+          apt-get install -y ./dist/agent-desk_*.deb
+          agent-desk --version
+          smoke_home="$(mktemp -d)"
+          set +e
+          AGENT_DESK_HOME="$smoke_home" AGENT_DESK_AUTOSTART=0 QT_QPA_PLATFORM=offscreen \
+            timeout 5 agent-desk --home "$smoke_home" --no-autostart >/tmp/deb-startup.log 2>&1
+          code=$?
+          set -e
+          if [ "$code" -ne 124 ]; then
+            echo "Installed .deb startup exited with $code (expected timeout 124)" >&2
+            tail -20 /tmp/deb-startup.log >&2 || true
+            exit 1
+          fi
+          if grep -qE 'Traceback \(most recent call last\)|ModuleNotFoundError:|ImportError:' /tmp/deb-startup.log; then
+            echo "Installed .deb startup log contains a Python traceback or import error" >&2
+            tail -40 /tmp/deb-startup.log >&2 || true
+            exit 1
+          fi
+
+      - name: Smoke-test Debian package
+        run: ./scripts/smoke_package.sh --deb-only dist
+
+      - name: Upload Debian package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-desk-deb
+          path: dist/agent-desk_*.deb

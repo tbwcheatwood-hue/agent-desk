@@ -87,10 +87,21 @@ For each row, record the date, command or clicks, and the real result. Do not ma
 
 ## Current evidence and gaps
 
-As of 0.2.0:
+As of 0.3.0:
 
-- **Live tested in an isolated home on 2026-12-20:** Personal run, Coding Build with all approval clicks, Coding Ask, live setup checks, Stop while approval pending, Memory, Skills, Context handoff, Schedules, and the approval dialog (all offscreen). See the matrix in [development.md](development.md#verification-matrix).
+- **Live tested in an isolated home on 2026-12-20 (0.2.0 baseline):** Personal run, Coding Build with all approval clicks, Coding Ask, live setup checks, Stop while approval pending, Memory, Skills, Context handoff, Schedules, and the approval dialog (all offscreen). See the matrix in [development.md](development.md#verification-matrix).
 - **Live tested via script on 2026-12-20:** Bridge preview/apply/undo (`scripts/live_verify.py --bridge`), including undo from a fresh Bridge process.
-- **Not live tested:** real completions on OpenAI, LM Studio, and Ollama (no live keys/services were used); clicking through every non-Setup tool dialog end to end on a physical display; the Changes tab Undo button inside a full Hermes run; update check against a real published release; full crash-recovery run against a real interrupted Hermes run. These remain marked honestly in the matrix until a real run is recorded.
-- **Packaged artifacts:** `.deb` and AppImage built and passed `scripts/smoke_package.sh dist` locally on 2026-12-20. The CI packaging job is configured to repeat these checks on Ubuntu 24.04; it had not been observed on GitHub at the time of this record. The AppImage bundles a standalone Python runtime and dependencies; it does not use the local `.venv`.
+- **Fixture/offscreen tested in 0.3.0 (`tests/test_release_gates_03.py`):** All 6 release gates exercised with real loopback HTTP/SSE `ThreadingHTTPServer` fixtures, real disposable Git repos, temporary `AGENT_DESK_HOME`, and offscreen Qt (`MainWindow`, `RunDeckView`, `RouteInspectorDialog`, `SchedulesDialog`):
+  1. Dropped submit response reconciled with the exact same `Idempotency-Key` (`created_runs == 1`).
+  2. Forced close / restart before approval (approval preserved, `reattachable=True`), after patch execution (idempotent SSE replay and `_post_process_run`, Stage 4 `executed`), and before test results arrive (single verified check artifact, stale `execution_generation` rejected).
+  3. Mid-run file mutation in disposable Git worktree invalidates approval (`stale_approval`), saves refreshed diff, and leaves canonical primary checkout untouched byte-for-byte.
+  4. Read-grant revocation, mid-run project change, and Personal ↔ Coding switching keep active run `scope_snapshot` pinned with zero cross-profile leaks.
+  5. Durable Personal `ScheduleReceipt` inbox survives reopen without duplicates, displays honest outcome/delivery labels and `COVERAGE_LIMIT_NOTE`, preserves hidden sessions across re-import while keeping exports, and verifies remote delete via `deleted: true` + HTTP 404 (leaving local copy intact on 500 or 200).
+  6. Route Inspector fixture server covers 401, timeout, unavailable model (no completion sent), served-model mismatch, `Not reported` worker/model, strict Local-only blocking of OpenAI and unverified Borg while permitting loopback LM Studio/Ollama and attested local Borg (`x-borg-locality: local`), zero silent fallback, and secret redaction across diagnostics, exports, and dialogs.
+- **Packaging and CI status:**
+  - Bundled AppImage (`packaging/build-appimage.sh`) is primary on Ubuntu 24.04; dependencies are pinned in `packaging/requirements-appimage.txt` (generated with `uv 0.14.0` / `uv pip compile --python-version 3.12` against `cpython-3.12.16-linux-x86_64-gnu`) and Python defaults to `3.12.16`.
+  - `.deb` (`packaging/build-deb.sh`) targets only distributions shipping `python3-pyside6.qtwidgets` (configured in CI on `debian:trixie`, NOT Ubuntu 24.04).
+  - `scripts/smoke_package.sh` supports `--appimage-only` / `--deb-only` and rejects Python tracebacks or import errors in AppRun startup logs.
+  - 0.2.0 `.deb` and AppImage passed local smoke tests on 2026-12-20. The 0.3.0 split CI/release jobs (`verify`, `package-appimage`, `package-deb`) are validated syntactically (`yaml.safe_load`, `bash -n`) and are **not yet observed running on GitHub**.
+- **Not live tested:** real Hermes Runs API idempotency/crash recovery against a live updated Hermes server; real completions on OpenAI, LM Studio, and Ollama; clicking through every tool dialog on a physical display; the Changes tab Undo button inside a full live Hermes run; update check against a real published release; live `RouteInspectorDialog` checks against an external Borg cluster.
 - **Offscreen only:** UI and screenshots were rendered offscreen, not viewed on a physical monitor.
