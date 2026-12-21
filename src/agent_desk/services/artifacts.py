@@ -101,15 +101,12 @@ class ArtifactMixin(ServiceContext):
         ok = bool(result.get("ok"))
         if ok:
             self.store.update_change(change_id, status="undone")
-            try:
-                self.mark_checks_out_of_date(
-                    CODING,
-                    session_id,
-                    f"Patch {str(change.get('patch_id') or '')[:12]} was undone.",
-                    run_id=str(change.get("run_id") or ""),
-                )
-            except NotImplementedError:
-                pass
+            self.mark_checks_out_of_date(
+                CODING,
+                session_id,
+                f"Patch {str(change.get('patch_id') or '')[:12]} was undone.",
+                run_id=str(change.get("run_id") or ""),
+            )
         self._record_undo(change, result, ok=ok)
         return result
 

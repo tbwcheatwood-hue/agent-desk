@@ -319,9 +319,6 @@ class ScheduleMixin(ServiceContext):
         env["PATH"] = ":".join(p for p in [env.get("PATH", ""), str(Path.home() / ".local/bin"), str(Path.home() / ".cargo/bin")] if p)
         return env
 
-    def _maybe_collect_deliveries(self, workspace: str, client: HermesClient, jobs: list[dict[str, Any]]) -> None:
-        self._collect_schedule_receipts(workspace, client, jobs)
-
     def _collect_schedule_receipts(self, workspace: str, client: HermesClient, jobs: list[dict[str, Any]]) -> list[ScheduleReceipt]:
         """Persist durable schedule receipts and import visible scheduled session messages idempotently."""
         collected: list[ScheduleReceipt] = []

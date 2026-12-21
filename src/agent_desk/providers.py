@@ -16,11 +16,10 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .contracts import ProviderRoute, ServiceCheck
+from .contracts import NOT_REPORTED, ProviderRoute, ServiceCheck
 from .hermes import redact_text
 from .paths import AppPaths, Settings, read_env_file, update_env_file
 
-NOT_REPORTED = "Not reported"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 PROVIDER_ORDER = ("borg", "lmstudio", "ollama", "openai")
 PROVIDER_LABELS = {

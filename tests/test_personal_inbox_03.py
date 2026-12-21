@@ -443,10 +443,10 @@ def test_delete_conversation_remote_capability_and_verification(tmp_path, monkey
     assert res_nocap["ok"] is False and res_nocap["remote_deleted"] is False
     assert svc.conversation(conv.session_id) is not None
 
-    def raise_not_impl(ws):
-        raise NotImplementedError("no caps")
+    def raise_runtime_err(ws):
+        raise RuntimeError("no caps")
 
-    monkeypatch.setattr(svc, "detect_hermes_capabilities", raise_not_impl)
+    monkeypatch.setattr(svc, "detect_hermes_capabilities", raise_runtime_err)
     assert svc.can_delete_remote_sessions(PERSONAL) is False
 
     # Enable capability.

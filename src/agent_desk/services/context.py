@@ -37,7 +37,6 @@ class ServiceContext:
     gateways: HermesGatewayManager
     _gateway_lock: AbstractContextManager[bool]
     _stop_flags: dict[str, bool]
-    _delivery_seen: dict[str, str]
 
     def scope(self, workspace: str) -> WorkspaceScope:
         raise NotImplementedError

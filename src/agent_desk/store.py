@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .contracts import (
+    CHECK_BRIDGE_TOOLS,
+    WRITE_BRIDGE_TOOLS,
     ApprovalRequest,
     ArtifactRef,
     ChangeRef,
@@ -24,8 +26,6 @@ from .contracts import (
     SkillEntry,
     WorktreeRef,
 )
-
-_STANDING_PERMISSION_DENIED = frozenset({"ide_patch_apply", "ide_patch_undo", "ide_write_file", "build_run"})
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conversations (
@@ -723,6 +723,18 @@ class Store:
             rows = conn.execute(f"SELECT * FROM runs WHERE {' AND '.join(clauses)} ORDER BY started_at", args).fetchall()
         return [self._run_dict(r) for r in rows]
 
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
     def acquire_run_owner(self, workspace: str, run_id: str, owner_token: str, owner_pid: int) -> bool:
         now = time.time()
         with self._connect() as conn:
@@ -730,13 +742,16 @@ class Store:
             row = conn.execute("SELECT * FROM run_owners WHERE workspace=?", (workspace,)).fetchone()
             if row is not None and row["owner_token"] != owner_token:
                 existing_run = conn.execute("SELECT status FROM runs WHERE id=?", (row["run_id"],)).fetchone()
-                if existing_run is not None and existing_run["status"] not in (
+                existing_pid = int(row["owner_pid"] or 0)
+                active_status = existing_run is not None and existing_run["status"] not in (
                     "completed",
                     "failed",
                     "cancelled",
                     "outcome_unknown",
                     "unknown",
-                ):
+                )
+                holder_alive = existing_pid == owner_pid or self._pid_alive(existing_pid)
+                if active_status and holder_alive:
                     conn.rollback()
                     return False
             conn.execute(
@@ -751,6 +766,22 @@ class Store:
             )
             conn.commit()
             return True
+
+    def transfer_run_owner(self, workspace: str, run_id: str, new_token: str, *, new_pid: int = 0) -> None:
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO run_owners(workspace, run_id, owner_token, owner_pid, updated_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(workspace) DO UPDATE SET run_id=excluded.run_id, owner_token=excluded.owner_token, "
+                "owner_pid=excluded.owner_pid, updated_at=excluded.updated_at",
+                (workspace, run_id, new_token, int(new_pid), now),
+            )
+            conn.execute(
+                "UPDATE runs SET owner_token=?, owner_pid=? WHERE id=?",
+                (new_token, int(new_pid), run_id),
+            )
+            conn.commit()
 
     def release_run_owner(self, workspace: str, owner_token: str) -> None:
         with self._connect() as conn:
@@ -997,7 +1028,7 @@ class Store:
     def add_tool_permission(self, workspace: str, tool: str, scope: str, session_id: str = "") -> dict[str, Any]:
         if scope not in ("session", "always"):
             raise ValueError("Tool permission scope must be 'session' or 'always'.")
-        if tool in _STANDING_PERMISSION_DENIED:
+        if tool in WRITE_BRIDGE_TOOLS or tool in CHECK_BRIDGE_TOOLS:
             raise ValueError(f"Standing permissions are not allowed for write or check tool '{tool}'.")
         sid = session_id if scope == "session" else ""
         now = time.time()

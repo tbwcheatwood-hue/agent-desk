@@ -10,14 +10,12 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 
 from ..contracts import (
     CODING,
     PERSONAL,
     ApprovalRequest,
-    HermesCapabilities,
-    ReadGrant,
     RunEvent,
     WorkspaceScope,
     WorktreeRef,
@@ -30,7 +28,6 @@ from ..hermes import (
     normalize_hermes_event,
     redact_text,
 )
-from ..hermes import detect_hermes_capabilities as _detect_hermes_capabilities
 from ..paths import _atomic_write
 from .common import (
     CHECK_BRIDGE_TOOLS,
@@ -48,97 +45,36 @@ _LIVE_REMOTE_STATUSES = frozenset({"queued", "running", "waiting_for_approval", 
 
 
 class RunMixin(ServiceContext):
-    # -- safe cross-mixin wrappers (only suppress NotImplementedError) -------------
-    def _safe_enforce_local_only(self, workspace: str, provider_id: str) -> None:
-        try:
-            self.enforce_local_only(workspace, provider_id)
-        except NotImplementedError:
-            pass
-
-    def _safe_ensure_worktree(self, session_id: str, *, run_id: str = "") -> WorktreeRef | None:
-        try:
-            return self.ensure_worktree_for_session(session_id, run_id=run_id)
-        except NotImplementedError:
-            return None
-
-    def _safe_enrich_approval(
+    def _mark_approval_stale(
         self,
         req: ApprovalRequest,
-        scope_snapshot: dict[str, Any] | WorkspaceScope | None,
+        reason: str,
         *,
-        latest_change: dict[str, Any] | None = None,
-        check_plan: dict[str, Any] | None = None,
-    ) -> ApprovalRequest:
-        try:
-            return self.enrich_approval_request(req, scope_snapshot, latest_change=latest_change, check_plan=check_plan)
-        except NotImplementedError:
-            return req
-
-    def _safe_validate_approval_freshness(self, req: ApprovalRequest) -> tuple[bool, str, dict[str, Any] | None]:
-        try:
-            return self.validate_approval_freshness(req)
-        except NotImplementedError:
-            return True, "", None
-
-    def _safe_match_read_grant(self, req: ApprovalRequest) -> ReadGrant | None:
-        try:
-            return self.match_read_grant(req)
-        except NotImplementedError:
-            return None
-
-    def _safe_expire_read_grants(self, run_id: str) -> int:
-        try:
-            return self.expire_read_grants_for_run(run_id)
-        except NotImplementedError:
-            return 0
-
-    def _safe_record_approval_execution(
-        self,
-        run_id: str,
-        tool: str,
-        tool_call_id: str = "",
-        *,
-        patch_id: str = "",
-        operation: str = "",
-        ok: bool,
-        detail: str = "",
-    ) -> None:
-        try:
-            self.record_approval_execution(
-                run_id,
-                tool,
-                tool_call_id,
-                patch_id=patch_id,
-                operation=operation,
-                ok=ok,
-                detail=detail,
-            )
-        except NotImplementedError:
-            pass
-
-    def _safe_extract_live_preview(
-        self,
-        scope: WorkspaceScope,
-        session_id: str,
-        run_id: str,
-        pre_count: int = 0,
-        patch_id: str = "",
-    ) -> dict[str, Any] | None:
-        try:
-            return self.extract_live_preview(scope, session_id, run_id, pre_count=pre_count, patch_id=patch_id)
-        except NotImplementedError:
-            return None
-
-    def _safe_capabilities(self, workspace: str) -> HermesCapabilities | None:
-        try:
-            return self.detect_hermes_capabilities(workspace)
-        except NotImplementedError:
-            try:
-                return _detect_hermes_capabilities(self.client(workspace), hermes_bin=self.gateways.hermes_bin())
-            except HermesError:
-                return None
-        except HermesError:
-            return None
+        event_key: str,
+        code: str,
+        data: dict[str, Any] | None = None,
+    ) -> NoReturn:
+        self.store.update_approval(
+            req.id,
+            status="stale",
+            decision_state="stale",
+            execution_state="stale_rejected",
+            error=reason,
+        )
+        payload = {"approval_id": req.id, **(data or {})}
+        self.store.add_event(
+            RunEvent(
+                run_id=req.run_id,
+                session_id=req.session_id,
+                workspace=req.workspace,
+                kind="approval_stale",
+                tool=req.tool,
+                summary=reason,
+                data=payload,
+            ),
+            event_key=event_key,
+        )
+        raise HermesError(reason, code=code)
 
     # -- scope snapshots & instructions --------------------------------------------
     @staticmethod
@@ -329,7 +265,7 @@ class RunMixin(ServiceContext):
             latest_change: dict[str, Any] | None = None
             if _strip_mcp_prefix(tool) == "ide_patch_apply":
                 patch_id = self._extract_patch_id_from_event(data)
-                latest_change = self._safe_extract_live_preview(run_scope, session_id, local_run_id, pre_count, patch_id=patch_id)
+                latest_change = self.extract_live_preview(run_scope, session_id, local_run_id, pre_count, patch_id=patch_id)
             choices = [str(c) for c in (data.get("choices") or ["once", "deny"])]
             now = time.time()
             req = ApprovalRequest(
@@ -351,7 +287,7 @@ class RunMixin(ServiceContext):
                 ack_state="not_sent",
                 execution_state="not_run",
             )
-            req = self._safe_enrich_approval(req, snapshot or run_scope, latest_change=latest_change)
+            req = self.enrich_approval_request(req, snapshot or run_scope, latest_change=latest_change)
             self.store.create_approval(req)
             self.store.update_run(local_run_id, status="waiting_for_approval")
             if approval_precheck is not None:
@@ -470,7 +406,10 @@ class RunMixin(ServiceContext):
             )
             return self.store.get_run(local_run_id) or {}
 
-        caps = self._safe_capabilities(workspace)
+        try:
+            caps = self.detect_hermes_capabilities(workspace)
+        except HermesError:
+            caps = None
         client = self.client(workspace)
         if caps is not None and caps.runs_idempotency:
             raw_payload = run.get("submit_payload")
@@ -724,7 +663,7 @@ class RunMixin(ServiceContext):
                     self._post_process_run(run_scope, session_id, run_id, pre_count, output, status)
                 except Exception:  # noqa: BLE001
                     pass
-                self._safe_expire_read_grants(run_id)
+                self.expire_read_grants_for_run(run_id)
 
             summary = (
                 f"Recovered interrupted run {run_id[-12:]}: {status}."
@@ -808,7 +747,7 @@ class RunMixin(ServiceContext):
         model = self.settings.model(workspace)
 
         # Enforce local-only policy BEFORE touching Hermes. Never catch policy errors.
-        self._safe_enforce_local_only(workspace, provider_id)
+        self.enforce_local_only(workspace, provider_id)
 
         active = self.store.list_active_runs(workspace)
         if active:
@@ -862,7 +801,7 @@ class RunMixin(ServiceContext):
         try:
             wt: WorktreeRef | None = None
             if workspace == CODING and scope.project_root:
-                wt = self._safe_ensure_worktree(session_id, run_id=local_run_id)
+                wt = self.ensure_worktree_for_session(session_id, run_id=local_run_id)
             snapshot = self._build_scope_snapshot(scope, provider_id, model, wt=wt)
             run_scope = self._scope_from_snapshot(snapshot, workspace)
 
@@ -1228,7 +1167,7 @@ class RunMixin(ServiceContext):
                                     ack_detail=redact_text(choice_val),
                                 )
                     elif ev.kind in ("tool_completed", "tool_failed"):
-                        self._safe_record_approval_execution(
+                        self.record_approval_execution(
                             local_run_id,
                             _strip_mcp_prefix(ev.tool),
                             ev.tool_call_id,
@@ -1366,7 +1305,7 @@ class RunMixin(ServiceContext):
                 event_key=f"extract_err:{local_run_id}",
             )
         if status in TERMINAL_RUN_STATUSES:
-            self._safe_expire_read_grants(local_run_id)
+            self.expire_read_grants_for_run(local_run_id)
         self._stop_flags.pop(local_run_id, None)
         self._stop_flags.pop(remote_run_id, None)
         return self.store.get_run(local_run_id) or {}
@@ -1466,7 +1405,7 @@ class RunMixin(ServiceContext):
     # -- supervisor handoff --------------------------------------------------------
     def can_keep_running_without_ui(self, workspace: str, run_id: str | None = None) -> tuple[bool, str]:
         try:
-            caps = _detect_hermes_capabilities(self.client(workspace), hermes_bin=self.gateways.hermes_bin())
+            caps = self.detect_hermes_capabilities(workspace)
         except HermesError as exc:
             return False, f"Hermes is unreachable: {exc}"
         if not caps.can_keep_running_without_ui:
@@ -1482,12 +1421,17 @@ class RunMixin(ServiceContext):
         ok, reason = self.can_keep_running_without_ui(workspace, run_id)
         if not ok:
             return {"ok": False, "reason": reason}
+        run = self.store.get_run(run_id)
+        local_run_id = str(run["id"]) if run is not None else run_id
+        handoff_token = uuid.uuid4().hex
+        self.store.transfer_run_owner(workspace, local_run_id, handoff_token, new_pid=os.getpid())
         from ..supervisor import spawn_detached_supervisor
 
-        pid = spawn_detached_supervisor(self.paths, workspace, run_id)
+        pid = spawn_detached_supervisor(self.paths, workspace, local_run_id, owner_token=handoff_token)
         if pid is None:
+            self.store.release_run_owner(workspace, handoff_token)
             return {"ok": False, "reason": "Failed to spawn supervisor process."}
-        return {"ok": True, "pid": pid, "workspace": workspace, "run_id": run_id, "reason": reason}
+        return {"ok": True, "pid": pid, "workspace": workspace, "run_id": local_run_id, "reason": reason}
 
     # -- stop / approvals ----------------------------------------------------------
     def stop_run(self, run_id: str, workspace: str | None = None) -> dict[str, Any]:
@@ -1543,29 +1487,16 @@ class RunMixin(ServiceContext):
         if choice not in req.choices:
             raise HermesError(f"Choice '{choice}' is not offered for this request. Allowed: {', '.join(req.choices)}.")
         if choice != "deny":
-            fresh, detail, _ = self._safe_validate_approval_freshness(req)
+            fresh, detail, _ = self.validate_approval_freshness(req)
             if not fresh:
                 reason = detail or "Approval request is stale; review the refreshed diff."
-                self.store.update_approval(
-                    approval_id,
-                    status="stale",
-                    decision_state="stale",
-                    execution_state="stale_rejected",
-                    error=reason,
-                )
-                self.store.add_event(
-                    RunEvent(
-                        run_id=req.run_id,
-                        session_id=req.session_id,
-                        workspace=req.workspace,
-                        kind="approval_stale",
-                        tool=req.tool,
-                        summary=reason,
-                        data={"approval_id": approval_id, "reason": reason},
-                    ),
+                self._mark_approval_stale(
+                    req,
+                    reason,
                     event_key=f"approval_stale:{approval_id}",
+                    code="stale_approval",
+                    data={"reason": reason},
                 )
-                raise HermesError(reason, code="stale_approval")
 
         if not req.request_id:
             raise HermesError("Approval request is missing request_id; refusing to guess.", code="missing_request_id")
@@ -1587,73 +1518,31 @@ class RunMixin(ServiceContext):
                     if isinstance(c, dict) and str(c.get("prompt_id") or c.get("request_id") or "") == req.request_id
                 ]
                 if not matches:
-                    reason = "Approval request is no longer pending in Hermes."
-                    self.store.update_approval(
-                        approval_id,
-                        status="stale",
-                        decision_state="stale",
-                        execution_state="stale_rejected",
-                        error=reason,
-                    )
-                    self.store.add_event(
-                        RunEvent(
-                            run_id=req.run_id,
-                            session_id=req.session_id,
-                            workspace=req.workspace,
-                            kind="approval_stale",
-                            tool=req.tool,
-                            summary=reason,
-                            data={"approval_id": approval_id, "request_id": req.request_id},
-                        ),
+                    self._mark_approval_stale(
+                        req,
+                        "Approval request is no longer pending in Hermes.",
                         event_key=f"approval_stale_ctl:{approval_id}",
+                        code="stale_generation",
+                        data={"request_id": req.request_id},
                     )
-                    raise HermesError(reason, code="stale_generation")
                 ctl_gen = matches[0].get("execution_generation", remote_gen)
                 if ctl_gen is not None and (req.execution_generation is None or int(req.execution_generation) != int(ctl_gen)):
-                    reason = f"Execution generation mismatch (stored {req.execution_generation}, live {ctl_gen})."
-                    self.store.update_approval(
-                        approval_id,
-                        status="stale",
-                        decision_state="stale",
-                        execution_state="stale_rejected",
-                        error=reason,
-                    )
-                    self.store.add_event(
-                        RunEvent(
-                            run_id=req.run_id,
-                            session_id=req.session_id,
-                            workspace=req.workspace,
-                            kind="approval_stale",
-                            tool=req.tool,
-                            summary=reason,
-                            data={"approval_id": approval_id, "stored_generation": req.execution_generation, "live_generation": ctl_gen},
-                        ),
+                    self._mark_approval_stale(
+                        req,
+                        f"Execution generation mismatch (stored {req.execution_generation}, live {ctl_gen}).",
                         event_key=f"approval_stale_gen:{approval_id}",
+                        code="stale_generation",
+                        data={"stored_generation": req.execution_generation, "live_generation": ctl_gen},
                     )
-                    raise HermesError(reason, code="stale_generation")
             elif remote_gen is not None:
                 if req.execution_generation is None or int(req.execution_generation) != int(remote_gen):
-                    reason = f"Execution generation mismatch (stored {req.execution_generation}, live {remote_gen})."
-                    self.store.update_approval(
-                        approval_id,
-                        status="stale",
-                        decision_state="stale",
-                        execution_state="stale_rejected",
-                        error=reason,
-                    )
-                    self.store.add_event(
-                        RunEvent(
-                            run_id=req.run_id,
-                            session_id=req.session_id,
-                            workspace=req.workspace,
-                            kind="approval_stale",
-                            tool=req.tool,
-                            summary=reason,
-                            data={"approval_id": approval_id, "stored_generation": req.execution_generation, "live_generation": remote_gen},
-                        ),
+                    self._mark_approval_stale(
+                        req,
+                        f"Execution generation mismatch (stored {req.execution_generation}, live {remote_gen}).",
                         event_key=f"approval_stale_gen:{approval_id}",
+                        code="stale_generation",
+                        data={"stored_generation": req.execution_generation, "live_generation": remote_gen},
                     )
-                    raise HermesError(reason, code="stale_generation")
 
         permission: dict[str, Any] | None = None
         dispatch_choice = choice

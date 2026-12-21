@@ -477,7 +477,7 @@ class RunController(QObject):
             grant: Any | None = None
             try:
                 grant = self.service.match_read_grant(req)
-            except (AttributeError, NotImplementedError):
+            except AttributeError:
                 grant = None
             if grant is not None:
                 self._auto_approve(

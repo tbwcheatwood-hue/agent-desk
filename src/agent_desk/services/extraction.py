@@ -10,19 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from ..contracts import ArtifactRef, ChangeRef, RunEvent, WorkspaceScope
+from ..worktrees import worktree_snapshot
 from .common import _files_from_preview, _short
 from .context import ServiceContext
-
-
-def _safe_worktree_snapshot(root: str | None) -> dict[str, Any] | None:
-    if not root or not Path(root).is_dir():
-        return None
-    try:
-        from ..worktrees import worktree_snapshot
-
-        return worktree_snapshot(root)
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def _duration_ms(result: dict[str, Any]) -> float | None:
@@ -36,30 +26,6 @@ def _duration_ms(result: dict[str, Any]) -> float | None:
 
 
 class ExtractionMixin(ServiceContext):
-    def _safe_record_approval_execution(
-        self,
-        run_id: str,
-        tool: str,
-        tool_call_id: str = "",
-        *,
-        patch_id: str = "",
-        operation: str = "",
-        ok: bool,
-        detail: str = "",
-    ) -> None:
-        try:
-            self.record_approval_execution(
-                run_id,
-                tool,
-                tool_call_id,
-                patch_id=patch_id,
-                operation=operation,
-                ok=ok,
-                detail=detail,
-            )
-        except NotImplementedError:
-            pass
-
     @staticmethod
     def _tool_source(content: Any) -> str:
         if isinstance(content, str):
@@ -395,7 +361,7 @@ class ExtractionMixin(ServiceContext):
                     if isinstance(result.get("error"), dict)
                     else str(result.get("error") or "")
                 )
-                self._safe_record_approval_execution(
+                self.record_approval_execution(
                     run_id,
                     name,
                     call_id,
@@ -461,7 +427,7 @@ class ExtractionMixin(ServiceContext):
                     )
             elif name == "ide_patch_undo":
                 patch_id = str(result.get("patch_id") or (args.get("patch_id") if isinstance(args, dict) else "") or "")
-                self._safe_record_approval_execution(
+                self.record_approval_execution(
                     run_id,
                     name,
                     call_id,
@@ -497,7 +463,7 @@ class ExtractionMixin(ServiceContext):
                 passed = ok and outcome.lower() in ("passed", "pass", "ok", "success") and (exit_code in (0, None))
                 verified = bool(passed and not result.get("error"))
                 duration_ms = _duration_ms(result)
-                snapshot = _safe_worktree_snapshot(effective_root)
+                snapshot = worktree_snapshot(effective_root) if effective_root and Path(effective_root).is_dir() else None
                 raw_produced = result.get("artifacts")
                 produced: list[Any] = raw_produced if isinstance(raw_produced, list) else []
                 artifact_summary = []
@@ -578,7 +544,7 @@ class ExtractionMixin(ServiceContext):
                         )
                     )
                 summary = f"Check '{operation}' {'passed' if passed else 'did not pass'} (outcome {outcome}, exit {exit_code})."
-                self._safe_record_approval_execution(run_id, name, call_id, operation=operation, ok=passed, detail=summary)
+                self.record_approval_execution(run_id, name, call_id, operation=operation, ok=passed, detail=summary)
                 add_event(
                     "check.completed" if passed else "check.failed",
                     name,

@@ -116,8 +116,6 @@ class PermissionsDialog(QDialog):
         # Legacy 0.2 backup notice
         try:
             legacy = list(self.service.legacy_permissions_backup(self.workspace) or [])
-        except (AttributeError, NotImplementedError):
-            legacy = []
         except Exception:  # noqa: BLE001
             legacy = []
         if legacy:
@@ -134,8 +132,6 @@ class PermissionsDialog(QDialog):
         clear_layout(self.read_grants_layout)
         try:
             grants = list(self.service.list_read_grants(self.workspace, active_only=True) or [])
-        except (AttributeError, NotImplementedError):
-            grants = []
         except Exception as exc:  # noqa: BLE001
             grants = []
             self.read_grants_status.setText(f"Could not read task-scoped read grants: {exc}")

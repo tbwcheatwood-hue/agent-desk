@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import types
 
 import pytest
@@ -399,7 +400,7 @@ def test_run_supervisor_ownership_and_approval_policy(desk, monkeypatch):
         mode="build",
     )
     # Existing live owner blocks second supervisor.
-    assert desk.store.acquire_run_owner(CODING, local_id, "other-token", 12345) is True
+    assert desk.store.acquire_run_owner(CODING, local_id, "other-token", os.getpid()) is True
     sup = RunSupervisor(desk)
     blocked = sup.run_once(CODING, local_id)
     assert blocked == {"ok": False, "reason": "workspace_already_owned", "workspace": CODING, "run_id": local_id}

@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .contracts import ApprovalRequest, ReadGrant
+from .contracts import ApprovalRequest
 from .hermes import HermesError
 from .paths import AppPaths, _atomic_write
 from .services.common import CHECK_BRIDGE_TOOLS, WRITE_BRIDGE_TOOLS, _strip_mcp_prefix
@@ -23,18 +23,12 @@ class RunSupervisor:
     def __init__(self, service: Any):
         self.service = service
 
-    def _match_read_grant(self, req: ApprovalRequest) -> ReadGrant | None:
-        try:
-            return self.service.match_read_grant(req)
-        except NotImplementedError:
-            return None
-
     def _handle_approval(self, req: ApprovalRequest) -> None:
         tool = _strip_mcp_prefix(req.tool)
         if tool in WRITE_BRIDGE_TOOLS or tool in CHECK_BRIDGE_TOOLS:
             # Write and check approvals always pause for explicit user approval.
             return
-        grant = self._match_read_grant(req)
+        grant = self.service.match_read_grant(req)
         if grant is None:
             return
         try:
@@ -47,8 +41,8 @@ class RunSupervisor:
             # Leave the approval pending if the runtime rejects or the grant is stale.
             pass
 
-    def run_once(self, workspace: str, run_id: str) -> dict[str, Any]:
-        token = uuid.uuid4().hex
+    def run_once(self, workspace: str, run_id: str, *, owner_token: str = "") -> dict[str, Any]:
+        token = owner_token or uuid.uuid4().hex
         pid = os.getpid()
         acquired = self.service.store.acquire_run_owner(workspace, run_id, token, pid)
         if not acquired:
@@ -78,7 +72,7 @@ class RunSupervisor:
                 pass
 
 
-def spawn_detached_supervisor(paths: AppPaths, workspace: str, run_id: str) -> int | None:
+def spawn_detached_supervisor(paths: AppPaths, workspace: str, run_id: str, *, owner_token: str = "") -> int | None:
     """Spawn a detached supervisor process for one live Hermes run."""
     paths.supervisor_dir.mkdir(parents=True, exist_ok=True)
     log_path = paths.supervisor_dir / f"{workspace}-{run_id}.log"
@@ -100,6 +94,8 @@ def spawn_detached_supervisor(paths: AppPaths, workspace: str, run_id: str) -> i
         "--run-id",
         run_id,
     ]
+    if owner_token:
+        cmd.extend(["--owner-token", owner_token])
     fd: int | None = None
     try:
         fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -129,13 +125,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--home", default="", help="Agent Desk home directory")
     parser.add_argument("--workspace", required=True, help="Workspace name (personal or coding)")
     parser.add_argument("--run-id", required=True, help="Local or remote run id to attach to")
+    parser.add_argument("--owner-token", default="", help="Optional transferred workspace owner lease token")
     args = parser.parse_args(argv)
 
     from .service import Service
 
     paths = AppPaths(root=Path(args.home).expanduser().resolve()) if args.home else AppPaths.default()
     service = Service(paths=paths)
-    outcome = RunSupervisor(service).run_once(args.workspace, args.run_id)
+    outcome = RunSupervisor(service).run_once(args.workspace, args.run_id, owner_token=args.owner_token)
     print(json.dumps(outcome, ensure_ascii=False, default=str))
     return 0 if outcome.get("ok") else 1
 

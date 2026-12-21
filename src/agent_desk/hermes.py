@@ -28,25 +28,12 @@ from .contracts import (
     ServiceCheck,
     WorkspaceScope,
     hermes_provider,
+    workspace_port,
 )
 from .paths import AppPaths, Settings, _atomic_write, read_env_file, update_env_file, write_env_file
 from .workspace import tool_caps
 
 _PROVIDER_SECRET_KEYS = ("OPENAI_API_KEY", "BORG_GATEWAY_KEY", "API_SERVER_KEY", "LM_API_KEY")
-
-
-def _workspace_port(workspace: str) -> int:
-    env_var = "AGENT_DESK_PERSONAL_PORT" if workspace == "personal" else "AGENT_DESK_CODING_PORT"
-    default = 8650 if workspace == "personal" else 8651
-    raw = os.environ.get(env_var, "").strip()
-    if raw:
-        try:
-            port = int(raw)
-            if 1 <= port <= 65535:
-                return port
-        except ValueError:
-            pass
-    return default
 
 
 SECRET_PATTERNS = (
@@ -555,7 +542,7 @@ class HermesGatewayManager:
 
     def client(self, workspace: str) -> HermesClient:
         scope = self.scope_provider(workspace)
-        port = int(scope.port or _workspace_port(workspace))
+        port = int(scope.port or workspace_port(workspace))
         return HermesClient(f"http://127.0.0.1:{port}", self.api_key(workspace))
 
     def is_gateway_live(self, workspace: str) -> bool:
@@ -569,7 +556,7 @@ class HermesGatewayManager:
         provider_id = self.settings.provider(workspace)
         model = self.settings.model(workspace)
         profile_home = self.paths.profile_home(workspace)
-        port = int(scope.port or _workspace_port(workspace))
+        port = int(scope.port or workspace_port(workspace))
         effective_root = scope.worktree_root or scope.project_root
         disabled = [
             "web",
@@ -665,7 +652,7 @@ class HermesGatewayManager:
         updates: dict[str, str | None] = {
             "API_SERVER_ENABLED": "true",
             "API_SERVER_HOST": "127.0.0.1",
-            "API_SERVER_PORT": str(int(scope.port or _workspace_port(workspace))),
+            "API_SERVER_PORT": str(int(scope.port or workspace_port(workspace))),
             "API_SERVER_KEY": api_key,
         }
         if borg_key:
@@ -683,7 +670,7 @@ class HermesGatewayManager:
 
     def _live(self, workspace: str) -> ServiceCheck:
         scope = self.scope_provider(workspace)
-        port = int(scope.port or _workspace_port(workspace))
+        port = int(scope.port or workspace_port(workspace))
         try:
             client = self.client(workspace)
             data = client.capabilities()
@@ -869,7 +856,7 @@ class HermesGatewayManager:
                     label=f"Hermes runtime ({workspace})",
                     ok=True,
                     state="live",
-                    detail=f"Hermes gateway started on 127.0.0.1:{int(self.scope_provider(workspace).port or _workspace_port(workspace))}.",
+                    detail=f"Hermes gateway started on 127.0.0.1:{int(self.scope_provider(workspace).port or workspace_port(workspace))}.",
                     checked_at=time.time(),
                     data=data,
                 )

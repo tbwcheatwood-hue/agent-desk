@@ -71,7 +71,7 @@ class ConversationMixin(ServiceContext):
     def can_delete_remote_sessions(self, workspace: str) -> bool:
         try:
             caps = self.detect_hermes_capabilities(workspace)
-        except (HermesError, NotImplementedError, OSError, RuntimeError):
+        except (HermesError, OSError, RuntimeError):
             return False
         return bool(caps.session_delete)
 

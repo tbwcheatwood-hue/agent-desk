@@ -842,10 +842,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         hide_action = menu.addAction("Hide / remove from Agent Desk…")
         hide_action.triggered.connect(lambda checked=False, sid=session_id: self._hide_conversation(sid))
-        try:
-            can_remote = bool(self.service.can_delete_remote_sessions(self.workspace))
-        except (AttributeError, NotImplementedError):
-            can_remote = False
+        can_remote = bool(self.service.can_delete_remote_sessions(self.workspace))
         if can_remote:
             remote_del = menu.addAction("Delete from Hermes and Agent Desk…")
             remote_del.triggered.connect(lambda checked=False, sid=session_id: self._delete_conversation_remote(sid))
@@ -1194,10 +1191,7 @@ class MainWindow(QMainWindow):
         approvals = [a for a in all_approvals if sid and a.session_id == sid]
         changes = self.service.changes(self.workspace, sid) if self.workspace == CODING else []
         artifacts = self.service.artifacts(self.workspace, sid)
-        try:
-            grants = list(self.service.list_read_grants(self.workspace, session_id=sid, active_only=True) or []) if sid else []
-        except (AttributeError, NotImplementedError):
-            grants = []
+        grants = list(self.service.list_read_grants(self.workspace, session_id=sid, active_only=True) or []) if sid else []
         snap_id = self._current_snapshot_id(scope, artifacts)
         self.run_deck_view.show_run_deck(
             self.workspace,
@@ -1489,10 +1483,7 @@ class MainWindow(QMainWindow):
             checks: list[tuple[bool, str]] = []
             for ws in active:
                 rid = self.run_controller.active_run_id(ws)
-                try:
-                    ok, reason = self.service.can_keep_running_without_ui(ws, rid)
-                except (AttributeError, NotImplementedError) as exc:
-                    ok, reason = False, str(exc) or "Runtime does not advertise detached execution."
+                ok, reason = self.service.can_keep_running_without_ui(ws, rid)
                 checks.append((bool(ok), str(reason or "")))
             all_keep = all(ok for ok, _r in checks)
             reasons = [r for ok, r in checks if not ok and r]

@@ -95,7 +95,6 @@ class Service(
         )
         self._gateway_lock = threading.RLock()
         self._stop_flags: dict[str, bool] = {}
-        self._delivery_seen: dict[str, str] = {}
 
     # -- cleanup ---------------------------------------------------------------------
     def close(self, *, keep_workspaces: set[str] | None = None) -> None:

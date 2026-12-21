@@ -6,6 +6,7 @@ Qt shell) uses these types. There is one contract, not one registry per feature.
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
@@ -14,6 +15,45 @@ PERSONAL = "personal"
 CODING = "coding"
 WORKSPACES = (PERSONAL, CODING)
 CODING_MODES = ("ask", "plan", "build")
+PERSONAL_PORT = 8650
+CODING_PORT = 8651
+NOT_REPORTED = "Not reported"
+READ_ONLY_BRIDGE_TOOLS = frozenset(
+    {
+        "bridge_health",
+        "ide_list_projects",
+        "ide_list_files",
+        "ide_read_file",
+        "ide_search_text",
+        "ide_symbols",
+        "ide_diagnostics",
+        "ide_git_status",
+        "ide_git_diff",
+        "ide_list_tasks",
+        "ide_read_output",
+        "lm_studio_models",
+        "ide_patch_preview",
+        "build_plan",
+        "build_adapters",
+    }
+)
+WRITE_BRIDGE_TOOLS = frozenset({"ide_patch_apply", "ide_patch_undo", "ide_write_file"})
+CHECK_BRIDGE_TOOLS = frozenset({"build_run"})
+
+
+def workspace_port(workspace: str) -> int:
+    env_var = "AGENT_DESK_PERSONAL_PORT" if workspace == PERSONAL else "AGENT_DESK_CODING_PORT"
+    default = PERSONAL_PORT if workspace == PERSONAL else CODING_PORT
+    raw = os.environ.get(env_var, "").strip()
+    if raw:
+        try:
+            port = int(raw)
+            if 1 <= port <= 65535:
+                return port
+        except ValueError:
+            pass
+    return default
+
 
 # Hermes run event -> Agent Desk run event. Unknown runtime events are kept as
 # "runtime_event" and never relabelled as model reasoning.
