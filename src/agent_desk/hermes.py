@@ -23,6 +23,7 @@ import yaml
 
 from .bridge import bridge_env
 from .contracts import (
+    HermesCapabilities,
     RunEvent,
     ServiceCheck,
     WorkspaceScope,
@@ -30,6 +31,23 @@ from .contracts import (
 )
 from .paths import AppPaths, Settings, _atomic_write, read_env_file, update_env_file, write_env_file
 from .workspace import tool_caps
+
+_PROVIDER_SECRET_KEYS = ("OPENAI_API_KEY", "BORG_GATEWAY_KEY", "API_SERVER_KEY", "LM_API_KEY")
+
+
+def _workspace_port(workspace: str) -> int:
+    env_var = "AGENT_DESK_PERSONAL_PORT" if workspace == "personal" else "AGENT_DESK_CODING_PORT"
+    default = 8650 if workspace == "personal" else 8651
+    raw = os.environ.get(env_var, "").strip()
+    if raw:
+        try:
+            port = int(raw)
+            if 1 <= port <= 65535:
+                return port
+        except ValueError:
+            pass
+    return default
+
 
 SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_\-]{8,}"),
@@ -54,6 +72,13 @@ class HermesError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.code = code
+
+
+class HermesTransportError(HermesError):
+    """Network drop, timeout, or connection error with no HTTP response status."""
+
+    def __init__(self, message: str, code: str = "transport_error"):
+        super().__init__(message, status=None, code=code)
 
 
 class HermesStreamLost(Exception):
@@ -102,11 +127,11 @@ class HermesClient:
             with httpx.Client(timeout=timeout or self.timeout) as client:
                 resp = client.request(method, self.base_url + path, json=json_body, params=params, headers=h)
         except httpx.ConnectError as exc:
-            raise HermesError(f"Hermes is not reachable at {self.base_url}. Start the runtime in Setup.") from exc
+            raise HermesTransportError(f"Hermes is not reachable at {self.base_url}. Start the runtime in Setup.") from exc
         except httpx.TimeoutException as exc:
-            raise HermesError(f"Hermes did not answer {method} {path} in time.") from exc
+            raise HermesTransportError(f"Hermes did not answer {method} {path} in time.") from exc
         except httpx.HTTPError as exc:
-            raise HermesError(f"Hermes request failed: {type(exc).__name__}: {exc}") from exc
+            raise HermesTransportError(f"Hermes request failed: {type(exc).__name__}: {exc}") from exc
         if resp.status_code >= 400:
             msg, code = _extract_error(resp)
             raise HermesError(msg or f"Hermes returned HTTP {resp.status_code}", resp.status_code, code)
@@ -132,6 +157,14 @@ class HermesClient:
     def list_sessions(self, limit: int = 100) -> list[Any] | None:
         data = self._request("GET", "/api/sessions", params={"limit": limit})
         return data.get("data") if isinstance(data, dict) else []
+
+    def get_session(self, session_id: str) -> dict[str, Any]:
+        data = self._request("GET", f"/api/sessions/{session_id}")
+        return data if isinstance(data, dict) else {}
+
+    def delete_session(self, session_id: str) -> dict[str, Any]:
+        data = self._request("DELETE", f"/api/sessions/{session_id}")
+        return data if isinstance(data, dict) else {}
 
     def session_messages(self, session_id: str, *, include_compacted: bool = False) -> list[Any] | None:
         data = self._request(
@@ -169,6 +202,14 @@ class HermesClient:
     def stop_run(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/v1/runs/{run_id}/stop", json_body={}, timeout=10.0)
 
+    def resolve_unknown_run(self, run_id: str, admission_id: str, execution_generation: int) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/v1/runs/{run_id}/resolve-unknown",
+            json_body={"admission_id": admission_id, "execution_generation": int(execution_generation)},
+            timeout=15.0,
+        )
+
     def respond_approval(
         self, run_id: str, choice: str, *, request_id: str = "", execution_generation: int | None = None
     ) -> dict[str, Any]:
@@ -180,13 +221,19 @@ class HermesClient:
                 body["request_id"] = request_id
         return self._request("POST", f"/v1/runs/{run_id}/approval", json_body=body, timeout=15.0)
 
-    def stream_run(self, run_id: str) -> Iterator[dict[str, Any]]:
+    def stream_run(self, run_id: str, *, last_seq: int | None = None) -> Iterator[dict[str, Any]]:
         """Yield parsed SSE JSON objects for a run until the stream closes."""
         url = self.base_url + f"/v1/runs/{run_id}/events"
         timeout = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0)
+        headers = self.headers.copy()
+        stream_kwargs: dict[str, Any] = {"headers": headers}
+        if last_seq is not None and last_seq >= 0:
+            seq_str = str(int(last_seq))
+            headers["Last-Event-ID"] = seq_str
+            stream_kwargs["params"] = {"last_seq": seq_str}
         try:
             with httpx.Client(timeout=timeout) as client:
-                with client.stream("GET", url, headers=self.headers) as resp:
+                with client.stream("GET", url, **stream_kwargs) as resp:
                     if resp.status_code >= 400:
                         msg, code = _extract_error(resp)
                         raise HermesError(msg or f"Hermes returned HTTP {resp.status_code}", resp.status_code, code)
@@ -253,6 +300,140 @@ class HermesClient:
         return data.get("job") if isinstance(data, dict) else {}
 
 
+def _endpoint_present(endpoints: Any, keys: tuple[str, ...], substrings: tuple[str, ...] = ()) -> bool:
+    if isinstance(endpoints, dict):
+        for key in keys:
+            if endpoints.get(key):
+                return True
+        for k, v in endpoints.items():
+            blob = f"{k} {v}".lower()
+            if any(sub in blob for sub in substrings):
+                return True
+    elif isinstance(endpoints, (list, tuple)):
+        for item in endpoints:
+            blob = str(item).lower()
+            if any(k.lower() in blob for k in keys) or any(sub in blob for sub in substrings):
+                return True
+    return False
+
+
+def _probe_hermes_version(data: dict[str, Any], hermes_bin: str) -> str:
+    for field in ("version", "hermes_version"):
+        val = data.get(field)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    platform = data.get("platform")
+    if isinstance(platform, str) and platform.strip():
+        return platform.strip()
+    if isinstance(platform, dict):
+        ver = platform.get("version") or platform.get("name")
+        if ver:
+            return str(ver).strip()
+    if hermes_bin:
+        bin_path = Path(hermes_bin).expanduser()
+        if bin_path.is_file():
+            try:
+                proc = subprocess.run([str(bin_path), "--version"], capture_output=True, text=True, timeout=3, check=False)
+                if proc.returncode == 0:
+                    for line in (proc.stdout or proc.stderr or "").splitlines():
+                        clean = line.strip()
+                        if clean:
+                            return clean
+            except Exception:  # noqa: BLE001
+                pass
+    return ""
+
+
+def detect_hermes_capabilities(client: HermesClient, hermes_bin: str = "") -> HermesCapabilities:
+    """Feature-detect Hermes runtime capabilities without assuming optional features exist."""
+    raw = client.capabilities()
+    data = raw if isinstance(raw, dict) else {}
+    raw_features = data.get("features")
+    features: dict[str, Any] = raw_features if isinstance(raw_features, dict) else {}
+    endpoints = data.get("endpoints")
+
+    run_submission = bool(features.get("run_submission"))
+    run_events_sse = bool(features.get("run_events_sse"))
+    run_status = bool(features.get("run_status"))
+    run_stop = bool(features.get("run_stop"))
+    if "run_approval_response" in features:
+        run_approval = bool(features.get("run_approval_response"))
+    else:
+        run_approval = _endpoint_present(endpoints, ("run_approval",), ("/approval",))
+
+    raw_idem = features.get("runs_idempotency")
+    if isinstance(raw_idem, dict):
+        runs_idempotency = bool(raw_idem.get("supported"))
+        runs_idempotency_durable = bool(raw_idem.get("durable"))
+    else:
+        runs_idempotency = bool(raw_idem)
+        runs_idempotency_durable = False
+
+    if "run_unknown_resolution" in features:
+        run_unknown_resolution = bool(features.get("run_unknown_resolution"))
+    else:
+        run_unknown_resolution = _endpoint_present(endpoints, ("run_unknown_resolution",), ("resolve-unknown", "resolve_unknown"))
+
+    if "session_delete" in features:
+        session_delete = bool(features.get("session_delete")) or _endpoint_present(
+            endpoints, ("session_delete",), ("delete /api/sessions",)
+        )
+    else:
+        session_delete = _endpoint_present(endpoints, ("session_delete",), ("delete /api/sessions",))
+
+    jobs_api = False
+    try:
+        client.list_jobs()
+        jobs_api = True
+    except HermesError:
+        jobs_api = False
+
+    sse_replay = bool(run_events_sse)
+    can_keep_running_without_ui = bool(run_submission and run_events_sse and run_status and run_stop and run_approval)
+    version = _probe_hermes_version(data, hermes_bin)
+
+    limitations: list[str] = [
+        "Hermes Jobs API exposes only the latest firing per job; earlier firings are only retained once observed by Agent Desk."
+    ]
+    if run_events_sse:
+        limitations.append(
+            "SSE replay uses Last-Event-ID/last_seq; if Hermes emits replay.truncated, Agent Desk reconciles state from run status."
+        )
+    if not runs_idempotency:
+        limitations.append("Hermes does not advertise runs_idempotency; uncertain submissions cannot be replayed automatically.")
+    elif not runs_idempotency_durable:
+        limitations.append("Hermes runs_idempotency is not marked durable across Hermes restarts.")
+    if not run_unknown_resolution:
+        limitations.append("Hermes does not advertise run_unknown_resolution; unknown runs cannot be resolved via API.")
+    if not session_delete:
+        limitations.append("Hermes does not advertise session_delete; deleting a conversation hides it locally.")
+    if not run_approval:
+        limitations.append("Hermes does not advertise run_approval_response; runs waiting for approval cannot be controlled remotely.")
+    if not jobs_api:
+        limitations.append("Hermes Jobs API is unavailable or returned an error.")
+    if not can_keep_running_without_ui:
+        limitations.append("Hermes lacks one or more Runs API capabilities required to keep runs alive without the UI.")
+
+    return HermesCapabilities(
+        detected_at=time.time(),
+        version=version,
+        run_submission=run_submission,
+        run_events_sse=run_events_sse,
+        run_status=run_status,
+        run_stop=run_stop,
+        run_approval=run_approval,
+        runs_idempotency=runs_idempotency,
+        runs_idempotency_durable=runs_idempotency_durable,
+        run_unknown_resolution=run_unknown_resolution,
+        sse_replay=sse_replay,
+        session_delete=session_delete,
+        jobs_api=jobs_api,
+        jobs_firing_history="latest_only",
+        can_keep_running_without_ui=can_keep_running_without_ui,
+        limitations=limitations,
+    )
+
+
 def _norm_failed(raw: dict[str, Any]) -> str:
     return str(raw.get("error") or raw.get("turn_exit_reason") or "Hermes reported that the run failed.")
 
@@ -267,10 +448,16 @@ def normalize_hermes_event(raw: dict[str, Any], *, run_id: str, session_id: str,
     ts = float(raw.get("timestamp") or time.time())
     seq = int(raw.get("seq") or 0)
     base: dict[str, Any] = dict(run_id=run_id, session_id=session_id, workspace=workspace, timestamp=ts, seq=seq)
-    if name in ("message.delta", "reasoning.available"):
-        if name == "message.delta":
-            return RunEvent(kind="message_delta", summary=str(raw.get("delta") or ""), data={"delta": str(raw.get("delta") or "")}, **base)
+    if name == "message.delta":
+        return RunEvent(kind="message_delta", summary=str(raw.get("delta") or ""), data={"delta": str(raw.get("delta") or "")}, **base)
+    if name == "reasoning.available" or name.startswith("reasoning."):
         return None
+    if name == "replay.truncated":
+        return RunEvent(kind="runtime_event", summary="Hermes stream replay buffer was truncated; reconciling run state.", data=raw, **base)
+    if name == "run.stopping":
+        return RunEvent(kind="stop_requested", summary="Hermes is stopping the run.", data=raw, **base)
+    if name == "run.waiting_for_approval":
+        return RunEvent(kind="runtime_event", summary="Hermes is waiting for approval.", data=raw, **base)
     if name == "message.interim":
         return RunEvent(kind="commentary", summary=str(raw.get("text") or ""), data=raw, **base)
     if name in ("run.queued", "run.started", "run.running", "run.submitted"):
@@ -337,10 +524,18 @@ def normalize_hermes_event(raw: dict[str, Any], *, run_id: str, session_id: str,
 class HermesGatewayManager:
     """Owns the two isolated Hermes profile gateways and their config."""
 
-    def __init__(self, paths: AppPaths, settings: Settings, scope_provider: Callable[[str], WorkspaceScope]):
+    def __init__(
+        self,
+        paths: AppPaths,
+        settings: Settings,
+        scope_provider: Callable[[str], WorkspaceScope],
+        *,
+        active_run_checker: Callable[[str], bool] | None = None,
+    ):
         self.paths = paths
         self.settings = settings
         self.scope_provider = scope_provider
+        self.active_run_checker = active_run_checker
         self.procs: dict[str, subprocess.Popen[str]] = {}
         self.signatures: dict[str, str] = {}
         self.log_handles: dict[str, Any] = {}
@@ -360,7 +555,11 @@ class HermesGatewayManager:
 
     def client(self, workspace: str) -> HermesClient:
         scope = self.scope_provider(workspace)
-        return HermesClient(f"http://127.0.0.1:{scope.port}", self.api_key(workspace))
+        port = int(scope.port or _workspace_port(workspace))
+        return HermesClient(f"http://127.0.0.1:{port}", self.api_key(workspace))
+
+    def is_gateway_live(self, workspace: str) -> bool:
+        return bool(self._live(workspace).ok)
 
     def signature_path(self, workspace: str) -> Path:
         return self.paths.profile_home(workspace) / "runtime_signature.txt"
@@ -370,6 +569,8 @@ class HermesGatewayManager:
         provider_id = self.settings.provider(workspace)
         model = self.settings.model(workspace)
         profile_home = self.paths.profile_home(workspace)
+        port = int(scope.port or _workspace_port(workspace))
+        effective_root = scope.worktree_root or scope.project_root
         disabled = [
             "web",
             "browser",
@@ -407,7 +608,7 @@ class HermesGatewayManager:
                 "openai": {"base_url": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY", "api_mode": "chat_completions"},
             },
             "platforms": {
-                "api_server": {"enabled": True, "host": "127.0.0.1", "port": int(scope.port)},
+                "api_server": {"enabled": True, "host": "127.0.0.1", "port": port},
             },
             "platform_toolsets": {
                 "api_server": ["todo"] + (["tim-bridge"] if scope.bridge_workspace else []),
@@ -421,17 +622,24 @@ class HermesGatewayManager:
             "memory": {"memory_enabled": True, "nudge_interval": 0},
             "skills": {"creation_nudge_interval": 0},
             "gateway": {"trust_env": False},
-            "terminal": {"cwd": scope.project_root or str(profile_home)},
+            "terminal": {"cwd": effective_root or str(profile_home)},
         }
-        if scope.bridge_workspace and scope.project_root:
-            read_tools, write_tools = tool_caps(workspace, scope.mode, scope.project_root)
+        if scope.bridge_workspace and effective_root:
+            read_tools, write_tools = tool_caps(workspace, scope.mode, effective_root)
             include = read_tools + write_tools
+            sandbox_ok = scope.sandbox_available is not False
+            if not sandbox_ok:
+                include = [t for t in include if t != "build_run"]
+            allowed_ops = scope.enabled_checks if (scope.writes_enabled and sandbox_ok) else []
             mcp_env = bridge_env(
-                scope.bridge_workspace,
+                effective_root,
                 str(self.paths.bridge_dir / workspace),
                 readonly=not scope.writes_enabled,
-                allowed_operations=scope.enabled_checks if scope.writes_enabled else [],
+                allowed_operations=allowed_ops,
             )
+            mcp_env["BRIDGE_SANDBOX"] = "bwrap"
+            for secret_key in _PROVIDER_SECRET_KEYS:
+                mcp_env.pop(secret_key, None)
             config["mcp_servers"] = {
                 "tim-bridge": {
                     "command": str(Path(str(self.settings.get("bridge_launcher") or "~/.local/bin/tim-mcp-bridge")).expanduser()),
@@ -457,7 +665,7 @@ class HermesGatewayManager:
         updates: dict[str, str | None] = {
             "API_SERVER_ENABLED": "true",
             "API_SERVER_HOST": "127.0.0.1",
-            "API_SERVER_PORT": str(scope.port),
+            "API_SERVER_PORT": str(int(scope.port or _workspace_port(workspace))),
             "API_SERVER_KEY": api_key,
         }
         if borg_key:
@@ -475,6 +683,7 @@ class HermesGatewayManager:
 
     def _live(self, workspace: str) -> ServiceCheck:
         scope = self.scope_provider(workspace)
+        port = int(scope.port or _workspace_port(workspace))
         try:
             client = self.client(workspace)
             data = client.capabilities()
@@ -483,7 +692,7 @@ class HermesGatewayManager:
                 label=f"Hermes runtime ({workspace})",
                 ok=True,
                 state="live",
-                detail=f"Hermes API server answered at http://127.0.0.1:{scope.port}.",
+                detail=f"Hermes API server answered at http://127.0.0.1:{port}.",
                 checked_at=time.time(),
                 data=data,
             )
@@ -507,6 +716,21 @@ class HermesGatewayManager:
 
     def ensure(self, scope: WorkspaceScope, *, borg_key: str = "", force_restart: bool = False, timeout: float = 35.0) -> ServiceCheck:
         workspace = scope.workspace
+        live = self._live(workspace)
+        if live.ok and self.active_run_checker and self.active_run_checker(workspace):
+            note = " Active run in progress; gateway was not restarted."
+            data = dict(live.data) if isinstance(live.data, dict) else {}
+            data["kept_alive_for_active_run"] = True
+            return ServiceCheck(
+                service=live.service,
+                label=live.label,
+                ok=True,
+                state=live.state,
+                detail=live.detail + note,
+                checked_at=live.checked_at,
+                latency_ms=live.latency_ms,
+                data=data,
+            )
         sig = self._write_profile(scope, borg_key)
         live = self._live(workspace)
         saved_sig = ""
@@ -645,7 +869,7 @@ class HermesGatewayManager:
                     label=f"Hermes runtime ({workspace})",
                     ok=True,
                     state="live",
-                    detail=f"Hermes gateway started on 127.0.0.1:{self.scope_provider(workspace).port}.",
+                    detail=f"Hermes gateway started on 127.0.0.1:{int(self.scope_provider(workspace).port or _workspace_port(workspace))}.",
                     checked_at=time.time(),
                     data=data,
                 )
@@ -692,6 +916,9 @@ class HermesGatewayManager:
             pass
         self.signatures.pop(workspace, None)
 
-    def stop_all(self) -> None:
+    def stop_all(self, keep_workspaces: set[str] | None = None) -> None:
+        keep = keep_workspaces or set()
         for ws in list(self.procs):
+            if ws in keep:
+                continue
             self.stop(ws)

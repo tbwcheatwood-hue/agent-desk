@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from ..contracts import WORKSPACES, ProviderRoute, ServiceCheck
+from ..contracts import WORKSPACES, HermesCapabilities, ProviderRoute, ServiceCheck
 from ..hermes import HermesClient
+from ..hermes import detect_hermes_capabilities as _detect_hermes_capabilities
 from .context import ServiceContext
 
 
 class RuntimeMixin(ServiceContext):
+    def _ensure_gateway_checker(self) -> None:
+        if self.gateways.active_run_checker is None:
+            self.gateways.active_run_checker = lambda ws: bool(self.store.list_active_runs(ws))
+
     def ensure_ready(self, workspace: str, *, force_restart: bool = False) -> ServiceCheck:
+        self._ensure_gateway_checker()
         scope = self.scope(workspace)
         borg_key, _ = self.registry.borg_key()
         with self._gateway_lock:
@@ -18,9 +24,14 @@ class RuntimeMixin(ServiceContext):
     def ensure_ready_all(self) -> dict[str, ServiceCheck]:
         return {ws: self.ensure_ready(ws) for ws in WORKSPACES}
 
-    def stop_gateways(self) -> None:
+    def detect_hermes_capabilities(self, workspace: str) -> HermesCapabilities:
+        self._ensure_gateway_checker()
+        return _detect_hermes_capabilities(self.client(workspace), hermes_bin=self.gateways.hermes_bin())
+
+    def stop_gateways(self, keep_workspaces: set[str] | None = None) -> None:
+        self._ensure_gateway_checker()
         with self._gateway_lock:
-            self.gateways.stop_all()
+            self.gateways.stop_all(keep_workspaces=keep_workspaces)
 
     def client(self, workspace: str) -> HermesClient:
         return self.gateways.client(workspace)

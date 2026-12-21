@@ -12,6 +12,8 @@ from agent_desk.hermes import (
     HermesClient,
     HermesError,
     HermesStreamLost,
+    HermesTransportError,
+    detect_hermes_capabilities,
     normalize_hermes_event,
     redact_text,
 )
@@ -61,8 +63,8 @@ class FakeHTTP:
             raise item
         return item
 
-    def stream(self, method, url, headers=None):
-        FakeHTTP.stream_requests.append({"method": method, "url": url, "headers": headers, "kwargs": self.kwargs})
+    def stream(self, method, url, headers=None, params=None):
+        FakeHTTP.stream_requests.append({"method": method, "url": url, "headers": headers, "params": params, "kwargs": self.kwargs})
         item = FakeHTTP.stream_responses.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -156,7 +158,7 @@ def test_request_http_error_mapping(http, response, message, status, code):
 )
 def test_request_transport_error_mapping(http, exc, fragment):
     http.responses = [exc]
-    with pytest.raises(HermesError) as info:
+    with pytest.raises(HermesTransportError) as info:
         client().get_run("r1")
     assert fragment in str(info.value)
     assert info.value.status is None
@@ -228,6 +230,72 @@ def test_session_run_and_discovery_wrappers(http):
     assert c.skills() == [{"name": "skill-a"}]
     assert c.skills() == ["raw-list"]  # list payload passes through
     assert c.list_jobs() is None  # missing "jobs" key returns None
+
+
+def test_session_get_delete_and_resolve_unknown_wrappers(http):
+    http.responses = [
+        FakeResponse(200, {"session": {"id": "s1"}}),
+        FakeResponse(200, {"deleted": True}),
+        FakeResponse(200, {"resolved": True}),
+    ]
+    c = client()
+    assert c.get_session("s1") == {"session": {"id": "s1"}}
+    assert http.requests[-1]["method"] == "GET" and http.requests[-1]["url"].endswith("/api/sessions/s1")
+    assert c.delete_session("s1") == {"deleted": True}
+    assert http.requests[-1]["method"] == "DELETE" and http.requests[-1]["url"].endswith("/api/sessions/s1")
+    assert c.resolve_unknown_run("r1", "adm-1", 3) == {"resolved": True}
+    req = http.requests[-1]
+    assert req["method"] == "POST" and req["url"].endswith("/v1/runs/r1/resolve-unknown")
+    assert req["json"] == {"admission_id": "adm-1", "execution_generation": 3}
+
+
+def test_stream_run_sends_last_seq_header_and_query_param(http):
+    http.stream_responses = [StreamResponse(200, lines=['data: {"event": "run.completed", "seq": 8}', ""])]
+    events = list(client().stream_run("r1", last_seq=7))
+    assert events == [{"event": "run.completed", "seq": 8}]
+    sreq = http.stream_requests[0]
+    assert sreq["headers"]["Last-Event-ID"] == "7"
+    assert sreq["params"] == {"last_seq": "7"}
+
+
+def test_detect_hermes_capabilities_and_new_events(http):
+    http.responses = [
+        FakeResponse(
+            200,
+            {
+                "version": "1.2.3",
+                "features": {
+                    "run_submission": True,
+                    "run_events_sse": True,
+                    "run_status": True,
+                    "run_stop": True,
+                    "run_approval_response": True,
+                    "runs_idempotency": {"supported": True, "durable": False},
+                    "run_unknown_resolution": False,
+                },
+                "endpoints": {"session_delete": False},
+            },
+        ),
+        FakeResponse(200, {"jobs": []}),
+    ]
+    caps = detect_hermes_capabilities(client())
+    assert caps.version == "1.2.3"
+    assert caps.runs_idempotency is True and caps.runs_idempotency_durable is False
+    assert caps.run_unknown_resolution is False and caps.session_delete is False
+    assert caps.sse_replay is True and caps.jobs_api is True
+    assert caps.jobs_firing_history == "latest_only"
+    assert caps.can_keep_running_without_ui is True
+    assert any("latest firing" in msg for msg in caps.limitations)
+    assert any("not marked durable" in msg for msg in caps.limitations)
+
+    base = {"run_id": "r1", "session_id": "s1", "workspace": CODING}
+    assert normalize_hermes_event({"event": "reasoning.thought", "text": "hidden"}, **base) is None
+    trunc = normalize_hermes_event({"event": "replay.truncated", "seq": 5}, **base)
+    assert trunc.kind == "runtime_event" and "truncated" in trunc.summary and trunc.seq == 5
+    stopping = normalize_hermes_event({"event": "run.stopping", "seq": 6}, **base)
+    assert stopping.kind == "stop_requested" and stopping.seq == 6
+    waiting = normalize_hermes_event({"event": "run.waiting_for_approval", "seq": 7}, **base)
+    assert waiting.kind == "runtime_event" and waiting.seq == 7
 
 
 def test_jobs_wrappers(http):
