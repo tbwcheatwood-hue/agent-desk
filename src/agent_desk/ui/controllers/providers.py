@@ -163,16 +163,12 @@ class ProviderController:
         model = self.model_combo.currentText().strip()
         if model == NO_LMSTUDIO_MODEL_LABEL:
             model = ""
-        model = model or self.service.settings.model(workspace)
+        target_model: str | None = (model or None) if pid == "lmstudio" else (model or self.service.settings.model(workspace))
         label = PROVIDER_LABELS.get(pid, pid)
         set_busy(True)
         self.set_status(f"Testing {label} with a real completion request…")
 
         def task() -> Any:
-            target_model = model
-            if pid == "lmstudio":
-                sync = self.service.sync_lmstudio_model(workspace)
-                target_model = str(sync.get("selected_model") or target_model)
             return self.service.check_provider(workspace, pid, target_model, completion=True)
 
         def ok(route: Any) -> None:

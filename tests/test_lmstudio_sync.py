@@ -55,6 +55,11 @@ class _FakeClient:
         assert _FakeClient.handler is not None
         return _FakeClient.handler("GET", url)
 
+    def post(self, url: str, json=None):
+        _FakeClient.calls.append(("POST", url))
+        assert _FakeClient.handler is not None
+        return _FakeClient.handler("POST", url)
+
 
 def _write_fake_lms(tmp_path: Path, payload, *, exit_code: int = 0) -> Path:
     script = tmp_path / "fake-lms"
@@ -389,4 +394,122 @@ def test_lmstudio_ui_non_editable_auto_reflect_and_icon(desk, monkeypatch):
     assert setup._model_combo[CODING].isEditable() is False
     assert setup._model_combo[CODING].currentText() == NO_LMSTUDIO_MODEL_LABEL
     setup.close()
+    window.close()
+
+
+def test_parse_lmstudio_v0_filters_embeddings_by_type():
+    parsed = _parse_lmstudio_v0_models(
+        {
+            "data": [
+                {"id": "nomic-v1.5", "type": "embeddings", "state": "loaded"},
+                {"id": "some-vec", "type": "embedding", "state": "loaded"},
+                {"id": "loaded-chat", "type": "llm", "state": "loaded"},
+                {"id": "unloaded-chat", "type": "llm", "state": "not-loaded"},
+            ]
+        }
+    )
+    assert parsed == (["loaded-chat"], ["loaded-chat", "unloaded-chat"])
+
+
+def test_check_provider_and_ui_preserve_loaded_only_models(desk, tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from agent_desk.ui.main_window import MainWindow
+
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("AGENT_DESK_LMS_BIN", "")
+    desk.settings.set_selection(PERSONAL, "lmstudio", "qwen/qwen4-35b-a3b")
+
+    _FakeClient.calls = []
+
+    def handler(method: str, url: str):
+        if method == "GET" and url.endswith("/api/v0/models"):
+            return _FakeResp(
+                200,
+                {
+                    "data": [
+                        {"id": "loaded-a", "type": "llm", "state": "loaded"},
+                        {"id": "unloaded-b", "type": "llm", "state": "not-loaded"},
+                        {"id": "nomic-v1.5", "type": "embeddings", "state": "loaded"},
+                    ]
+                },
+            )
+        if method == "GET" and url.endswith("/v1/models"):
+            return _FakeResp(
+                200,
+                {
+                    "data": [
+                        {"id": "loaded-a", "type": "llm"},
+                        {"id": "unloaded-b", "type": "llm"},
+                        {"id": "unloaded-c", "type": "llm"},
+                        {"id": "nomic-v1.5", "type": "embeddings"},
+                    ]
+                },
+            )
+        if method == "POST" and url.endswith("/chat/completions"):
+            return _FakeResp(
+                200,
+                {"model": "loaded-a", "choices": [{"message": {"content": "OK"}}]},
+            )
+        raise AssertionError((method, url))
+
+    _FakeClient.handler = handler
+    monkeypatch.setattr(providers.httpx, "Client", _FakeClient)
+
+    # completion=False stays loaded-only and avoids redundant /v1/models fetch.
+    r_models = desk.check_provider(PERSONAL, "lmstudio", completion=False)
+    assert r_models.live is True
+    assert r_models.models == ["loaded-a"]
+    assert all(not u.endswith("/v1/models") for _m, u in _FakeClient.calls)
+
+    # completion=True verifies loaded-a against /v1/models + /chat/completions without polluting route.models.
+    r_comp = desk.check_provider(PERSONAL, "lmstudio", completion=True)
+    assert r_comp.live is True and r_comp.completion_verified is True
+    assert r_comp.models == ["loaded-a"]
+    assert desk.registry.route(PERSONAL, "lmstudio").models == ["loaded-a"]
+
+    # _provider_check and MainWindow Test button both leave model_combo with ONLY ["loaded-a"].
+    window = MainWindow(desk, auto_start=False)
+    window.show()
+    monkeypatch.setattr(window, "_run_async", lambda fn, on_ok, on_err=None: on_ok(fn()))
+    _, check = desk._provider_check(PERSONAL, completion=False)
+    assert check.ok is True and check.data["models"] == ["loaded-a"]
+    window._load_provider_controls()
+    assert [window.model_combo.itemText(i) for i in range(window.model_combo.count())] == ["loaded-a"]
+
+    window._provider_controller.test_selected(PERSONAL, window._run_async, lambda busy: setattr(window, "_provider_busy", busy))
+    assert [window.model_combo.itemText(i) for i in range(window.model_combo.count())] == ["loaded-a"]
+    assert desk.registry.route(PERSONAL, "lmstudio").models == ["loaded-a"]
+    assert "passed" in window.run_status_label.text()
+
+    # When lms CLI reports ["loaded-a"] and HTTP :1234 refuses connection, keep ["loaded-a"] honestly offline.
+    fake_lms = _write_fake_lms(tmp_path, [{"identifier": "loaded-a", "type": "llm", "lastUsedTime": 100}])
+    monkeypatch.setenv("AGENT_DESK_LMS_BIN", str(fake_lms))
+    _FakeClient.calls = []
+
+    def refuse(_m: str, _u: str):
+        raise httpx.ConnectError("refused")
+
+    _FakeClient.handler = refuse
+    r_off = desk.check_provider(PERSONAL, "lmstudio", completion=True)
+    assert r_off.models == ["loaded-a"]
+    assert r_off.live is False and r_off.endpoint_reachable is False and r_off.model_listed is False
+    assert "Loaded in LM Studio: loaded-a." in r_off.detail
+    window._load_provider_controls()
+    assert [window.model_combo.itemText(i) for i in range(window.model_combo.count())] == ["loaded-a"]
+
+    # When /api/v0/models reports 0 loaded models, do not send /chat/completions and clear route.models.
+    monkeypatch.setenv("AGENT_DESK_LMS_BIN", "")
+    _FakeClient.calls = []
+
+    def none_loaded(method: str, url: str):
+        if method == "GET" and url.endswith("/api/v0/models"):
+            return _FakeResp(200, {"data": [{"id": "unloaded-b", "type": "llm", "state": "not-loaded"}]})
+        raise AssertionError((method, url))
+
+    _FakeClient.handler = none_loaded
+    r_empty = desk.check_provider(PERSONAL, "lmstudio", completion=True)
+    assert r_empty.models == [] and r_empty.live is False and r_empty.completion_verified is False
+    assert all(m != "POST" for m, _u in _FakeClient.calls)
     window.close()

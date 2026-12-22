@@ -466,6 +466,9 @@ class ProviderRegistry:
                             "detail": route.detail,
                         }
                 elif resp.status_code in (404, 405):
+                    # /api/v0/models returned 404/405: do not invent a fake loaded model list from /v1/models here.
+                    # /v1/models is only a last-resort fallback when neither /v0 nor lms ps data is available, and
+                    # even then it only lists chat-capable models — it must not overwrite the loaded-only LM Studio list.
                     v1_resp = client.get(base_url + "/models")
                     if v1_resp.status_code == 200:
                         try:
@@ -477,7 +480,10 @@ class ProviderRegistry:
                                 dict.fromkeys(
                                     str(m.get("id"))
                                     for m in v1_data["data"]
-                                    if isinstance(m, dict) and m.get("id") and not _embedding_model(str(m.get("id")))
+                                    if isinstance(m, dict)
+                                    and m.get("id")
+                                    and str(m.get("type") or "").strip().lower() not in ("embeddings", "embedding")
+                                    and not _embedding_model(str(m.get("id")))
                                 )
                             )
         except httpx.HTTPError:
